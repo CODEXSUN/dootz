@@ -4,7 +4,7 @@
 // Fast path: long-poll coditz (?wait=25) so a new delivery is picked up at once,
 // deliver to different workers in parallel (in order per worker), confirm in the background.
 import { call, type Json } from "./coditz.ts";
-import { confirmInChat, deliverCodex, ensureAppServer } from "./codex.ts";
+import { chatState, confirmInChat, deliverCodex, ensureAppServer } from "./codex.ts";
 import { isPaused, loadConfig } from "./config.ts";
 
 type Pending = { id: number; worker: string; thread: string | null; kind: string; body: string; tool: string; chat_id: string; cwd: string };
@@ -20,7 +20,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
   const awaiting = new Map<number, { chat: string; until: number; at: number }>();
   const inFlight = new Set<number>();
   const wokeAt = new Map<string, number>();
-  const WAKE_EVERY = 10 * 60_000;
+  const WAKE_EVERY = 60_000;
   const status = (id: number, s: string, detail: string) =>
     call<Json>(cfg.url, token, "POST", `/deliveries/${id}/status`, { status: s, detail: detail.slice(0, 480) });
 
@@ -37,6 +37,27 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
       } else if (Date.now() > a.until) awaiting.delete(id);
     }
   }, 1_500);
+
+  // Watchdog: a worker with an active thread whose chat turn has ended (Codex said "continuing" and stopped)
+  // gets one nudge to keep working, at most every 5 min. Checked every 30 s.
+  const nudgedAt = new Map<string, number>();
+  const ACTIVE = ["claimed", "working"];
+  const watchdog = setInterval(async () => {
+    if (isPaused() || opts.dry) return;
+    try {
+      const b = await call<{ workers: { name: string; chat_id?: string | null; thread?: Json | null }[] }>(cfg.url, cfg.lead_token ?? token, "GET", "/board");
+      for (const w of b.workers) {
+        const t = w.thread as Json | null;
+        if (!w.chat_id || !t || !ACTIVE.includes(String(t.status))) continue;
+        const s = chatState(w.chat_id);
+        if (s.state !== "idle" || s.quietSec < 60) continue;
+        if (Date.now() - (nudgedAt.get(w.name) ?? 0) < 5 * 60_000) continue;
+        nudgedAt.set(w.name, Date.now());
+        await deliverCodex(w.chat_id, `[dootz] ${t.number} is still open but your chat stopped. Continue the work now and do not end your turn until the code is committed and reported:\ndootz ${w.name} report ${t.number} --file report.md\nReport format: Changes / Commit / Checks / Assumptions / Open. Then END your turn (release the chat).`, process.cwd());
+        log(`watchdog -> ${w.name} (${t.number} open, chat idle ${s.quietSec}s)`);
+      }
+    } catch (err) { log(`watchdog error: ${(err as Error).message}`); }
+  }, 30_000);
 
   async function deliverOne(d: Pending) {
     const t0 = Date.now();
@@ -85,7 +106,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
           wokeAt.set(worker, Date.now());
           acted++;
           if (opts.dry) { log(`wake ${worker} (dry, ${list.length} queued)`); return; }
-          await deliverCodex(d.chat_id, `[dootz] ${list.length} message(s) waiting in coditz. Run: dootz ${worker} wait   (then stay in listen mode)`, d.cwd);
+          await deliverCodex(d.chat_id, `[dootz] ${list.length} message(s) for you in coditz. Run: dootz ${worker} wait --max 5 , act on them (do the work, commit, report in the Changes/Commit/Checks/Assumptions/Open format), then END your turn to release the chat.`, d.cwd);
           log(`wake -> ${worker} (${list.length} queued in coditz)`);
         } catch (err) {
           log(`wake ${worker} FAILED: ${(err as Error).message}`);
@@ -102,5 +123,6 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
     }
   } finally {
     clearInterval(confirmTimer);
+    clearInterval(watchdog);
   }
 }

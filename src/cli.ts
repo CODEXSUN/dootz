@@ -24,12 +24,25 @@ Worker (run inside your own Codex chat):
   dootz <worker> ack <T#> <text>
   dootz <worker> progress <T#> <text>
   dootz <worker> ask <T#> <text>
-  dootz <worker> report <T#> <text | --file path>
+  dootz <worker> report <T#> <text | --file path>   (format: Changes/Commit/Checks/Assumptions/Open)
   dootz <worker> answer <T#> <text>   (supervisor)
   dootz <worker> note <T#> <text>
 `;
 
 const KINDS: Record<string, string> = { ack: "ack", progress: "progress", ask: "question", report: "report", answer: "answer", note: "note" };
+
+export const REPORT_FORMAT = `# T<n> report
+Changes: <what you built, files>
+Commit: <commit id> on <branch>
+Checks: <typecheck / build / smoke results>
+Assumptions: <choices you made, or none>
+Open: <what is left, or none>`;
+
+function checkReport(text: string) {
+  const missing = ["Changes:", "Commit:", "Checks:", "Assumptions:", "Open:"].filter((k) => !new RegExp(`^\\s*[-*]?\\s*\\**${k}`, "mi").test(text));
+  if (missing.length) throw new Error(`Report is missing: ${missing.join(" ")}\nUse this format:\n${REPORT_FORMAT}`);
+  if (/Commit:\s*(none|n\/a|-)?\s*$/mi.test(text)) throw new Error("Report has no commit id. Commit your code first, then report.");
+}
 
 function textArg(rest: string[]): string {
   const i = rest.indexOf("--file");
@@ -111,7 +124,9 @@ async function main(argv: string[]) {
   }
   const kind = KINDS[action ?? ""];
   if (!kind) throw new Error(`Unknown action '${action}'. See: dootz help`);
-  const r = await call<Json>(cfg.url, token, "POST", `/threads/${n}/messages`, { kind, body: textArg(args.slice(1)) });
+  const body = textArg(args.slice(1));
+  if (kind === "report") checkReport(body);
+  const r = await call<Json>(cfg.url, token, "POST", `/threads/${n}/messages`, { kind, body });
   console.log(`${n} ${kind} sent; thread is ${r.status}`);
 }
 

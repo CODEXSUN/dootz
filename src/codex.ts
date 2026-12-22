@@ -129,3 +129,16 @@ export function confirmInChat(chatId: string, marker: string): boolean {
   }
   return false;
 }
+
+/** Live chat state from its session file: running (turn in progress) or idle (turn finished), with seconds since last write. */
+export function chatState(chatId: string): { state: "running" | "idle" | "unknown"; quietSec: number } {
+  for (const file of recentSessionFiles(72)) {
+    if (!file.toLowerCase().includes(chatId)) continue;
+    const quietSec = Math.round((Date.now() - statSync(file).mtimeMs) / 1000);
+    const tail = readFileSync(file, "utf8").slice(-20_000);
+    const done = tail.lastIndexOf("\"task_complete\"");
+    const started = Math.max(tail.lastIndexOf("\"task_started\""), tail.lastIndexOf("\"user_message\""));
+    return { state: done > started ? "idle" : "running", quietSec };
+  }
+  return { state: "unknown", quietSec: -1 };
+}
