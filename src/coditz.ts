@@ -7,7 +7,9 @@ export async function call<T = Json>(url: string, token: string | null, method: 
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res: Response;
   try {
-    res = await fetch(url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const init = { method, headers, body: body === undefined ? undefined : JSON.stringify(body) };
+    // one retry: a long sync step (worktree install) can leave a stale keep-alive socket
+    res = await fetch(url + path, init).catch(() => new Promise<Response>((ok, bad) => setTimeout(() => fetch(url + path, init).then(ok, bad), 500)));
   } catch {
     throw new Error(`coditz is not reachable at ${url}`);
   }
