@@ -44,8 +44,11 @@ function userMessageHas(lines: string[], text: string): boolean {
   return false;
 }
 
-/** Find the Codex chat whose user messages contain the join code. */
-export function findChatByCode(code: string): { chatId: string; cwd: string } | null {
+/** Find the newest Codex chat whose user messages contain the join code. */
+export const findChatByCode = (code: string) => findChatByText(code);
+
+/** Find the newest Codex chat whose user messages contain `text`. */
+export function findChatByText(code: string): { chatId: string; cwd: string } | null {
   for (const file of recentSessionFiles()) {
     const lines = readFileSync(file, "utf8").split(/\r?\n/);
     if (!userMessageHas(lines, code)) continue;

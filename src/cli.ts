@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { call, type Json } from "./coditz.ts";
 import { findChatByCode } from "./codex.ts";
 import { loadConfig, saveConfig, setPaused, isPaused } from "./config.ts";
+import { lead, LEAD_HELP } from "./lead.ts";
 import { relay } from "./relay.ts";
 
 const HELP = `dootz - coditz messenger (Codex workers)
@@ -11,12 +12,13 @@ const HELP = `dootz - coditz messenger (Codex workers)
 Owner / relay:
   dootz setup [url]                 set coditz url (default http://127.0.0.1:5500)
   dootz relay-token <token>         save the relay token (worker 'dootz')
-  dootz relay [--once] [--dry] [--every 5]
+  dootz relay [--once] [--dry] [--every 5] [--push]   (--push = old mode: every message into Codex queue)
   dootz pause | resume | status
 
 Worker (run inside your own Codex chat):
   dootz join <worker> <CODE>        bind this chat to <worker> (code from the join line)
   dootz <worker> me                 who am I, which chat is bound
+  dootz <worker> wait [--max 280]   block until a message arrives, print it (then act, then wait again)
   dootz <worker> next               my thread + prompt + recent messages
   dootz <worker> claim <T#>
   dootz <worker> ack <T#> <text>
@@ -56,7 +58,8 @@ function printThread(r: Json) {
 async function main(argv: string[]) {
   const [cmd, ...rest] = argv;
   const cfg = loadConfig();
-  if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(HELP); return; }
+  if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(`${HELP}\n${LEAD_HELP}`); return; }
+  if (cmd === "lead") { await lead(rest); return; }
 
   if (cmd === "setup") { cfg.url = rest[0] ?? cfg.url; saveConfig(cfg); console.log(`coditz url: ${cfg.url}`); return; }
   if (cmd === "relay-token") { if (!rest[0]) throw new Error("token missing"); cfg.relay_token = rest[0]; saveConfig(cfg); console.log("relay token saved"); return; }
@@ -68,7 +71,7 @@ async function main(argv: string[]) {
   }
   if (cmd === "relay") {
     const every = rest.indexOf("--every");
-    await relay({ once: rest.includes("--once"), dry: rest.includes("--dry"), intervalSec: every >= 0 ? Number(rest[every + 1]) : 5 });
+    await relay({ once: rest.includes("--once"), dry: rest.includes("--dry"), intervalSec: every >= 0 ? Number(rest[every + 1]) : 5 , legacy: rest.includes("--push") });
     return;
   }
   if (cmd === "join") {
@@ -89,6 +92,14 @@ async function main(argv: string[]) {
   const token = cfg.tokens[worker];
   if (!token) throw new Error(`No token for '${worker}'. Join first: dootz join ${worker} <CODE>`);
   if (action === "me") { console.log(JSON.stringify(await call(cfg.url, token, "GET", "/me"), null, 2)); return; }
+  if (action === "wait") {
+    const i = args.indexOf("--max");
+    const max = Math.min(Number(i >= 0 ? args[i + 1] : 280) || 280, 300);
+    const r = await call<{ messages: Json[] }>(cfg.url, token, "GET", `/me/inbox?wait=${max}`);
+    if (!r.messages.length) { console.log(`(no message in ${max}s) run again: dootz ${worker} wait`); return; }
+    for (const msg of r.messages) console.log(`--- ${msg.kind}${msg.thread ? " " + msg.thread : ""} from ${msg.created_by ?? "coditz"} ---\n${msg.body}\n`);
+    return;
+  }
   if (action === "next") { printThread(await call<Json>(cfg.url, token, "GET", "/me/next")); return; }
   const thread = args[0];
   if (!thread || !/^T?\d+$/i.test(thread)) throw new Error(`usage: dootz ${worker} ${action ?? "<action>"} <T#> ...`);

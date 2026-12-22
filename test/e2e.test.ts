@@ -76,12 +76,19 @@ test("dootz binds a Codex chat and relays the full thread flow", { skip: !URL_ }
   // relay (dry): everything pending becomes delivered
   const relayTok = await lead("POST", "/workers/dootz/tokens", { label: "relay" });
   cli("relay-token", relayTok.token);
-  assert.match(cli("relay", "--once", "--dry"), /delivered/);
+  // default: queue stays in coditz, relay only wakes the worker once
+  assert.match(cli("relay", "--once", "--dry"), /wake co1 \(dry/);
+  pending = await lead("GET", "/deliveries/pending");
+  assert.ok(pending.length > 0, "messages stay queued in coditz");
+  // pull: the worker takes its own messages
+  assert.match(cli("co1", "wait", "--max", "1"), /---/);
+  // legacy push: every remaining message is pushed and marked delivered
+  assert.match(cli("relay", "--once", "--dry", "--push"), /delivered|^\s*$/m);
   pending = await lead("GET", "/deliveries/pending");
   assert.equal(pending.length, 0);
   const all = await lead("GET", "/deliveries");
   const mine = all.filter((d: { worker: string }) => d.worker === "co1" || d.worker === "co9");
-  assert.ok(mine.length >= 3 && mine.every((d: { status: string }) => d.status === "delivered"), JSON.stringify(mine));
+  assert.ok(mine.length >= 3 && mine.every((d: { status: string }) => ["delivered", "confirmed"].includes(d.status)), JSON.stringify(mine));
 
   // tokens: bad token rejected, X-Actor still works only in dev
   const bad = await fetch(`${URL_}/me`, { headers: { Authorization: "Bearer cdz_nope" } });

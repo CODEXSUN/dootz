@@ -7,7 +7,7 @@ export const HOME = process.env.DOOTZ_HOME ?? join(homedir(), ".dootz");
 const FILE = join(HOME, "config.json");
 const PAUSE = join(HOME, "paused");
 
-export type Config = { url: string; tokens: Record<string, string>; relay_token?: string };
+export type Config = { url: string; tokens: Record<string, string>; relay_token?: string; lead_token?: string };
 
 export function loadConfig(): Config {
   const base: Config = { url: process.env.CODITZ_URL ?? "http://127.0.0.1:5500", tokens: {} };
