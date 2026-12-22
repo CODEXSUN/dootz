@@ -103,7 +103,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
           if (Date.now() - (wokeAt.get(worker) ?? 0) < WAKE_EVERY) return;
           const d = list[0];
           if (d.tool !== "codex") return;
-          if (chatState(d.chat_id).state === "running") return; // busy chat: it will pick up its messages; never pile up wakes
+          if (!opts.dry && chatState(d.chat_id).state === "running") return; // busy chat: it will pick up its messages; never pile up wakes
           wokeAt.set(worker, Date.now());
           acted++;
           if (opts.dry) { log(`wake ${worker} (dry, ${list.length} queued)`); return; }

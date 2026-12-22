@@ -71,6 +71,8 @@ test("dootz binds a Codex chat and relays the full thread flow", { skip: !URL_ }
 
   const reportFile = join(root, "report.md");
   writeFileSync(reportFile, "Report #900 done\nbuild: pass");
+  assert.match(cliFails("co1", "report", t.number, "--file", reportFile), /missing/); // format enforced
+  writeFileSync(reportFile, "# report\nChanges: e2e\nCommit: abc123 on t1-x\nChecks: build pass\nAssumptions: none\nOpen: none");
   assert.match(cli("co1", "report", t.number, "--file", reportFile), /review/);
 
   // relay (dry): everything pending becomes delivered
