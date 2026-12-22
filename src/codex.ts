@@ -138,7 +138,8 @@ export function chatState(chatId: string): { state: "running" | "idle" | "unknow
     if (!file.toLowerCase().includes(chatId)) continue;
     const quietSec = Math.round((Date.now() - statSync(file).mtimeMs) / 1000);
     const tail = readFileSync(file, "utf8").slice(-20_000);
-    const done = tail.lastIndexOf("\"task_complete\"");
+    // a turn stopped by hand ends with turn_aborted, not task_complete: that chat is idle too
+    const done = Math.max(tail.lastIndexOf("\"task_complete\""), tail.lastIndexOf("\"turn_aborted\""));
     const started = Math.max(tail.lastIndexOf("\"task_started\""), tail.lastIndexOf("\"user_message\""));
     return { state: done > started ? "idle" : "running", quietSec };
   }
