@@ -108,11 +108,13 @@ export async function ensureAppServer(): Promise<string> {
 /** Queue a message into the bound chat and ask Codex to resume it through the local app-server. */
 export async function deliverCodex(chatId: string, message: string, cwd: string): Promise<string> {
   const { exe, pre } = codexCommand();
-  const args = [...pre, "queue", "--thread", chatId, "--message", message, "--resume", "--remote", codexRemote()];
+  // Queue only (no --resume): the CLI resume keeps our app-server as the chat writer ("open in another app").
+  const args = [...pre, "queue", "--thread", chatId, "--message", message];
   const opts = { windowsHide: true, timeout: 60_000, maxBuffer: 512 * 1024, ...(cwd && existsSync(cwd) ? { cwd } : { cwd: dirname(exe) }) };
   try {
     const { stdout, stderr } = await run(exe, args, opts);
-    return `${stdout}\n${stderr}`.replaceAll(message, "[message]").trim().slice(0, 400);
+    const wake = await resumeAndRelease(chatId).catch((e: Error) => `wake skipped: ${e.message}`);
+    return `${stdout}\n${stderr}\n${wake}`.replaceAll(message, "[message]").trim().slice(0, 400);
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string; message?: string };
     const out = `${e.stdout ?? ""}\n${e.stderr ?? ""}`.replaceAll(message, "[message]");
@@ -141,4 +143,33 @@ export function chatState(chatId: string): { state: "running" | "idle" | "unknow
     return { state: done > started ? "idle" : "running", quietSec };
   }
   return { state: "unknown", quietSec: -1 };
+}
+
+/** Wake the chat the way old zuno did: resume over a short-lived socket with thread_unload_delay_secs=2,
+ *  then close it, so Codex releases the writer as soon as the turn is idle. Returns the thread status. */
+export function resumeAndRelease(threadId: string, timeoutMs = 15_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(codexRemote());
+    let done = false;
+    const finish = (err?: Error, status?: string) => {
+      if (done) return; done = true; clearTimeout(t);
+      try { ws.close(); } catch {}
+      if (err) reject(err); else resolve(`resumed (${status})`);
+    };
+    const t = setTimeout(() => finish(new Error("resume timeout")), timeoutMs);
+    ws.addEventListener("open", () => ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "dootz", title: "dootz", version: "1.0.1" }, capabilities: null } })));
+    ws.addEventListener("message", (ev) => {
+      let r: { id?: number; error?: { message?: string }; result?: { thread?: { status?: { type?: string } } } };
+      try { r = JSON.parse(String(ev.data)); } catch { return; }
+      if (r.id === 1) {
+        if (r.error) return finish(new Error(r.error.message ?? "initialize failed"));
+        ws.send(JSON.stringify({ jsonrpc: "2.0", method: "initialized", params: {} }));
+        ws.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/resume", params: { threadId, excludeTurns: true, config: { thread_unload_delay_secs: 2 } } }));
+      } else if (r.id === 2) {
+        if (r.error) return finish(new Error(r.error.message ?? "resume failed"));
+        finish(undefined, r.result?.thread?.status?.type ?? "unknown");
+      }
+    });
+    ws.addEventListener("error", () => finish(new Error("app-server socket failed")));
+  });
 }
