@@ -42,7 +42,7 @@ function checkReport(text: string) {
   const missing = ["Changes:", "Commit:", "Checks:", "Assumptions:", "Open:"].filter((k) => !new RegExp(`^\\s*[-*]?\\s*\\**${k}`, "mi").test(text));
   if (missing.length) throw new Error(`Report is missing: ${missing.join(" ")}\nUse this format:\n${REPORT_FORMAT}`);
   // study-only or no-git tasks may say "Commit: none (reason)"; a bare empty/none still fails
-  if (/Commit:\s*(none|n\/a|-)?\s*$/mi.test(text)) throw new Error("Report has no commit id. Commit your code first, then report.");
+  if (/Commit:\s*(none|n\/a|-)?\s*$/mi.test(text)) throw new Error("Report has no commit id. For study-only or no-git tasks, use 'Commit: none (reason)'. Otherwise commit your code first, then report.");
 }
 
 function textArg(rest: string[]): string {

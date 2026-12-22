@@ -8,6 +8,7 @@ import { chatState, confirmInChat, deliverCodex, ensureAppServer } from "./codex
 import { isPaused, loadConfig } from "./config.ts";
 
 type Pending = { id: number; worker: string; thread: string | null; kind: string; body: string; tool: string; chat_id: string; cwd: string };
+type JamThread = { number: string; worker: string | null; status: string; updated_at?: string | Date };
 
 const marker = (id: number) => `[dootz d${id}]`;
 const log = (msg: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${msg}`);
@@ -20,6 +21,8 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
   const awaiting = new Map<number, { chat: string; until: number; at: number }>();
   const inFlight = new Set<number>();
   const wokeAt = new Map<string, number>();
+  const jamAttempts = new Map<number, number>();
+  const jamWakeAt = new Map<string, number>();
   const WAKE_EVERY = 60_000;
   const status = (id: number, s: string, detail: string) =>
     call<Json>(cfg.url, token, "POST", `/deliveries/${id}/status`, { status: s, detail: detail.slice(0, 480) });
@@ -58,6 +61,61 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
       }
     } catch (err) { log(`watchdog error: ${(err as Error).message}`); }
   }, 30_000);
+
+  // Slow jam sweep is deliberately separate from delivery polling. It only
+  // wakes an idle assigned worker or escalates stale questions to the lead.
+  const jamCheck = setInterval(async () => {
+    if (isPaused() || opts.dry) return;
+    try {
+      const leadToken = cfg.lead_token ?? token;
+      const [board, open, waiting, pending] = await Promise.all([
+        call<{ workers: { name: string; chat_id?: string | null; thread?: Json | null }[] }>(cfg.url, leadToken, "GET", "/board"),
+        call<JamThread[]>(cfg.url, leadToken, "GET", "/threads?status=open"),
+        call<JamThread[]>(cfg.url, leadToken, "GET", "/threads?status=waiting"),
+        call<(Pending & { created_at?: string | Date })[]>(cfg.url, token, "GET", "/deliveries/pending?wait=0"),
+      ]);
+      const workers = new Map(board.workers.map((w) => [w.name, w]));
+      for (const t of open) {
+        if (!t.worker) continue;
+        const w = workers.get(t.worker);
+        if (!w?.chat_id || (w.thread as Json | null)?.status) continue;
+        if (Date.now() - (jamWakeAt.get(t.worker) ?? 0) < 120_000) continue;
+        jamWakeAt.set(t.worker, Date.now());
+        await deliverCodex(w.chat_id, `[dootz] Assigned ${t.number} is open. Run: dootz ${t.worker} claim ${t.number}`, process.cwd());
+        log(`jam: woke idle ${t.worker} for ${t.number}`);
+      }
+      for (const t of waiting) {
+        const updated = t.updated_at ? new Date(t.updated_at).getTime() : Date.now();
+        if (Date.now() - updated < 120_000) continue;
+        log(`jam: ${t.number} waiting over 2m; alerting lead`);
+        await call(cfg.url, leadToken, "POST", "/raw-log", { speaker: "sundar", body: `[dootz jam] ${t.number} has waited over 2 minutes; worker ${t.worker ?? "unknown"} needs a lead answer.` });
+      }
+      for (const d of pending) {
+        const created = d.created_at ? new Date(d.created_at).getTime() : Date.now();
+        if (Date.now() - created < 300_000) continue;
+        const attempts = jamAttempts.get(d.id) ?? 0;
+        if (attempts === 0) {
+          jamAttempts.set(d.id, 1);
+          if (d.tool === "codex") await deliverCodex(d.chat_id, `[dootz] Retrying pending delivery d${d.id}. Run: dootz ${d.worker} wait --max 5`, d.cwd);
+          log(`jam: retried stale delivery d${d.id}`);
+        } else {
+          await status(d.id, "failed", "pending for over 5 minutes after one retry");
+          jamAttempts.delete(d.id);
+          log(`jam: failed stale delivery d${d.id} after retry`);
+        }
+      }
+      for (const w of board.workers) {
+        const t = w.thread as Json | null;
+        if (!w.chat_id || !t || String(t.status) !== "working") continue;
+        const s = chatState(w.chat_id);
+        const key = `${w.name}:${String((t as Json).number)}`;
+        if (s.state !== "running" || s.quietSec < 900 || Date.now() - (jamWakeAt.get(key) ?? 0) < 120_000) continue;
+        jamWakeAt.set(key, Date.now());
+        log(`jam: ${w.name} marked stuck; session unchanged ${s.quietSec}s`);
+        await deliverCodex(w.chat_id, `[dootz] Your running session has not changed for 15 minutes. Resume work on ${String((t as Json).number)} and report when done.`, process.cwd());
+      }
+    } catch (err) { log(`jam check error: ${(err as Error).message}`); }
+  }, 120_000);
 
   async function deliverOne(d: Pending) {
     const t0 = Date.now();
@@ -125,5 +183,6 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
   } finally {
     clearInterval(confirmTimer);
     clearInterval(watchdog);
+    clearInterval(jamCheck);
   }
 }

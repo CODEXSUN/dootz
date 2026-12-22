@@ -72,8 +72,14 @@ test("dootz binds a Codex chat and relays the full thread flow", { skip: !URL_ }
   const reportFile = join(root, "report.md");
   writeFileSync(reportFile, "Report #900 done\nbuild: pass");
   assert.match(cliFails("co1", "report", t.number, "--file", reportFile), /missing/); // format enforced
-  writeFileSync(reportFile, "# report\nChanges: e2e\nCommit: abc123 on t1-x\nChecks: build pass\nAssumptions: none\nOpen: none");
+  writeFileSync(reportFile, "Changes: study\nCommit: none\nChecks: pass\nAssumptions: none\nOpen: none");
+  assert.match(cliFails("co1", "report", t.number, "--file", reportFile), /use 'Commit: none \(reason\)'/i);
+  writeFileSync(reportFile, "Changes: study\nCommit: none (study-only task)\nChecks: pass\nAssumptions: none\nOpen: none");
   assert.match(cli("co1", "report", t.number, "--file", reportFile), /review/);
+
+  // A reported thread is under lead review and must not lock the worker.
+  const followUp = await lead("POST", "/threads", { project: "e2e", title: "Follow-up", worker: "co1" });
+  assert.match(cli("co1", "claim", followUp.number), /claimed/);
 
   // relay (dry): everything pending becomes delivered
   const relayTok = await lead("POST", "/workers/dootz/tokens", { label: "relay" });
