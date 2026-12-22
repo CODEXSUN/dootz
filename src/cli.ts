@@ -1,0 +1,110 @@
+#!/usr/bin/env node
+// dootz - messenger between coditz and AI workers.
+import { readFileSync } from "node:fs";
+import { call, type Json } from "./coditz.ts";
+import { findChatByCode } from "./codex.ts";
+import { loadConfig, saveConfig, setPaused, isPaused } from "./config.ts";
+import { relay } from "./relay.ts";
+
+const HELP = `dootz - coditz messenger (Codex workers)
+
+Owner / relay:
+  dootz setup [url]                 set coditz url (default http://127.0.0.1:5500)
+  dootz relay-token <token>         save the relay token (worker 'dootz')
+  dootz relay [--once] [--dry] [--every 5]
+  dootz pause | resume | status
+
+Worker (run inside your own Codex chat):
+  dootz join <worker> <CODE>        bind this chat to <worker> (code from the join line)
+  dootz <worker> me                 who am I, which chat is bound
+  dootz <worker> next               my thread + prompt + recent messages
+  dootz <worker> claim <T#>
+  dootz <worker> ack <T#> <text>
+  dootz <worker> progress <T#> <text>
+  dootz <worker> ask <T#> <text>
+  dootz <worker> report <T#> <text | --file path>
+  dootz <worker> answer <T#> <text>   (supervisor)
+  dootz <worker> note <T#> <text>
+`;
+
+const KINDS: Record<string, string> = { ack: "ack", progress: "progress", ask: "question", report: "report", answer: "answer", note: "note" };
+
+function textArg(rest: string[]): string {
+  const i = rest.indexOf("--file");
+  if (i >= 0) return readFileSync(rest[i + 1], "utf8");
+  const t = rest.join(" ").trim();
+  if (!t) throw new Error("Message text is empty");
+  return t;
+}
+
+function printThread(r: Json) {
+  const t = r.thread as Json | null;
+  if (!t) { console.log(r.hint ?? "Nothing assigned."); return; }
+  console.log(`${t.number} [${t.status}] ${t.title}  (project ${t.project}, worker ${t.worker ?? "anyone"})`);
+  if (t.prompt) console.log(`\n--- prompt ${t.prompt} ${t.prompt_title ?? ""} ---\n${t.prompt_body ?? ""}`);
+  const msgs = (t.messages as Json[]) ?? [];
+  if (msgs.length) {
+    console.log("\n--- recent messages ---");
+    for (const m of msgs) console.log(`${m.author} (${m.kind}): ${m.body}`);
+  }
+  const next = t.status === "open" ? `dootz ${t.worker ?? "<you>"} claim ${t.number}` :
+    t.status === "claimed" ? `dootz ${t.worker} ack ${t.number} "starting"` :
+    t.status === "waiting" ? "wait for the answer (dootz delivers it)" : `work, then dootz ${t.worker} report ${t.number} --file report.md`;
+  console.log(`\nnext: ${next}`);
+}
+
+async function main(argv: string[]) {
+  const [cmd, ...rest] = argv;
+  const cfg = loadConfig();
+  if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(HELP); return; }
+
+  if (cmd === "setup") { cfg.url = rest[0] ?? cfg.url; saveConfig(cfg); console.log(`coditz url: ${cfg.url}`); return; }
+  if (cmd === "relay-token") { if (!rest[0]) throw new Error("token missing"); cfg.relay_token = rest[0]; saveConfig(cfg); console.log("relay token saved"); return; }
+  if (cmd === "pause") { setPaused(true); console.log("relay paused"); return; }
+  if (cmd === "resume") { setPaused(false); console.log("relay resumed"); return; }
+  if (cmd === "status") {
+    console.log(`url: ${cfg.url}\nrelay: ${cfg.relay_token ? "token set" : "no token"}${isPaused() ? " (PAUSED)" : ""}\nworkers: ${Object.keys(cfg.tokens).join(", ") || "none"}`);
+    return;
+  }
+  if (cmd === "relay") {
+    const every = rest.indexOf("--every");
+    await relay({ once: rest.includes("--once"), dry: rest.includes("--dry"), intervalSec: every >= 0 ? Number(rest[every + 1]) : 5 });
+    return;
+  }
+  if (cmd === "join") {
+    const [worker, code] = rest;
+    if (!worker || !code) throw new Error("usage: dootz join <worker> <CODE>");
+    const chat = findChatByCode(code);
+    if (!chat) throw new Error(`No Codex chat contains '${code}'. Paste the join line into this chat first, then run the command from the same chat.`);
+    const r = await call<Json>(cfg.url, null, "POST", "/join", { worker, code, tool: "codex", chat_id: chat.chatId, cwd: chat.cwd });
+    cfg.tokens[worker] = String(r.token);
+    saveConfig(cfg);
+    console.log(`joined coditz as ${worker} (${r.role}); chat ${chat.chatId} bound. Next: dootz ${worker} next`);
+    return;
+  }
+
+  // worker commands: dootz <worker> <action> ...
+  const worker = cmd;
+  const [action, ...args] = rest;
+  const token = cfg.tokens[worker];
+  if (!token) throw new Error(`No token for '${worker}'. Join first: dootz join ${worker} <CODE>`);
+  if (action === "me") { console.log(JSON.stringify(await call(cfg.url, token, "GET", "/me"), null, 2)); return; }
+  if (action === "next") { printThread(await call<Json>(cfg.url, token, "GET", "/me/next")); return; }
+  const thread = args[0];
+  if (!thread || !/^T?\d+$/i.test(thread)) throw new Error(`usage: dootz ${worker} ${action ?? "<action>"} <T#> ...`);
+  const n = thread.toUpperCase().startsWith("T") ? thread.toUpperCase() : `T${thread}`;
+  if (action === "claim") {
+    const r = await call<Json>(cfg.url, token, "POST", `/threads/${n}/claim`);
+    console.log(`${n} ${r.status}. Next: dootz ${worker} ack ${n} "starting"`);
+    return;
+  }
+  const kind = KINDS[action ?? ""];
+  if (!kind) throw new Error(`Unknown action '${action}'. See: dootz help`);
+  const r = await call<Json>(cfg.url, token, "POST", `/threads/${n}/messages`, { kind, body: textArg(args.slice(1)) });
+  console.log(`${n} ${kind} sent; thread is ${r.status}`);
+}
+
+main(process.argv.slice(2)).catch((err) => {
+  console.error(`dootz: ${(err as Error).message}`);
+  process.exit(1);
+});
