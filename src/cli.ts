@@ -18,7 +18,7 @@ Owner / relay:
 Worker (run inside your own Codex chat):
   dootz join <worker> <CODE>        bind this chat to <worker> (code from the join line)
   dootz <worker> me                 who am I, which chat is bound
-  dootz <worker> wait [--max 280]   block until a message arrives, print it (then act, then wait again)
+  dootz <worker> wait [--max 300]   block until a message arrives, print it (then act, then wait again)
   dootz <worker> next               my thread + prompt + recent messages
   dootz <worker> claim <T#>
   dootz <worker> ack <T#> <text>
@@ -94,7 +94,7 @@ async function main(argv: string[]) {
   if (action === "me") { console.log(JSON.stringify(await call(cfg.url, token, "GET", "/me"), null, 2)); return; }
   if (action === "wait") {
     const i = args.indexOf("--max");
-    const max = Math.min(Number(i >= 0 ? args[i + 1] : 280) || 280, 300);
+    const max = Math.min(Number(i >= 0 ? args[i + 1] : 300) || 300, 300);
     const r = await call<{ messages: Json[] }>(cfg.url, token, "GET", `/me/inbox?wait=${max}`);
     if (!r.messages.length) { console.log(`(no message in ${max}s) run again: dootz ${worker} wait`); return; }
     for (const msg of r.messages) console.log(`--- ${msg.kind}${msg.thread ? " " + msg.thread : ""} from ${msg.created_by ?? "coditz"} ---\n${msg.body}\n`);
