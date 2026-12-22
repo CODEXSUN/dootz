@@ -1,8 +1,18 @@
 // Lead scripts (sundar / zley): the repeated coditz chores as one command each.
+import { execSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { call, type Json } from "./coditz.ts";
 import { deliverCodex, ensureAppServer, findChatByText } from "./codex.ts";
 import { loadConfig, saveConfig } from "./config.ts";
+
+// project code -> repo folder, worktree folder, checks. Extend as repos are added.
+const REPOS: Record<string, { root: string; wt: string; checks: string[] }> = {
+  core: { root: "D:/workspace", wt: "D:/workspace/worktree", checks: ["pnpm -s -w typecheck", "pnpm -s -w build"] },
+  coditz: { root: "D:/workspace/devkits/coditz", wt: "D:/workspace/worktree", checks: ["pnpm -s typecheck", "pnpm -s build"] },
+};
+const sh = (cmd: string, cwd: string) => execSync(cmd, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600_000 });
+const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -33,6 +43,8 @@ export const LEAD_HELP = `Lead (sundar / zley) - one command per chore:
   dootz lead say <worker> <text|--file f>        nudge a worker (delivered to its chat)
   dootz lead post --project p --title t --worker w --file prompt.md
                                                  new prompt (next #code) + thread -> delivered
+  dootz lead post ... --warm                     also create worktree + install before delivery
+  dootz lead gate <T#>                           run checks on the thread branch: green -> squash merge + close, red -> rework
   dootz lead thread <T#>                         thread with all messages
   dootz lead close|rework|cancel <T#> [note]     lead actions (worker is told)
   dootz lead raw <sundar|zley|coditz> <text|--file f>   append to the raw log`;
@@ -104,10 +116,54 @@ export async function lead(args: string[]) {
     if (!existsSync(f.file)) throw new Error(`no file ${f.file}`);
     const { code } = await api<{ code: string }>("GET", "/prompts/next-code");
     const prompt = await api<Json>("POST", "/prompts", { code, project: f.project, title: f.title, body: "(thread pending)", status: "draft" });
+    let warm = "";
+    const repo = REPOS[f.project];
+    if ("warm" in f && repo) {
+      // thread number is known only after create, so reserve it by peeking the next id
+      const peek = await api<Json[]>("GET", "/threads");
+      const next = Math.max(0, ...peek.map((x) => Number(String(x.number).slice(1)))) + 1;
+      const branch = `t${next}-${slug(f.title)}`;
+      const dir = join(repo.wt, `${f.project}-t${next}`).replaceAll("\\", "/");
+      sh(`git worktree add "${dir}" -b ${branch} main`, repo.root);
+      sh("pnpm install --silent --config.strict-dep-builds=false", dir);
+      warm = `\n\n**Warm start:** worktree ready at \`${dir}\` on branch \`${branch}\` (deps installed). Skip worktree creation; start coding.`;
+    }
     const t = await api<Json>("POST", "/threads", { project: f.project, title: f.title, prompt: code, worker: f.worker });
-    const body = readFileSync(f.file, "utf8").replaceAll("{T}", String(t.number).slice(1)).replaceAll("{CODE}", code);
+    const body = readFileSync(f.file, "utf8").replaceAll("{T}", String(t.number).slice(1)).replaceAll("{CODE}", code) + warm;
     await api("PATCH", `/prompts/${prompt.uuid}`, { body, status: "sent" });
     console.log(`${code} ${t.number} -> ${f.worker}: ${f.title}`);
+    return;
+  }
+
+  if (cmd === "gate") {
+    const t = await api<Json>("GET", `/threads/${rest[0]}`);
+    const num = String(t.number).slice(1);
+    const proj = (await api<Json[]>("GET", "/projects")).find((p) => p.name === t.project || p.code === t.project || p.id === t.project_id);
+    const repo = REPOS[String(proj?.code ?? t.project)];
+    if (!repo) throw new Error(`no repo mapping for project ${t.project}`);
+    const branch = sh(`git branch --list "t${num}-*" --format="%(refname:short)"`, repo.root).trim().split("\n")[0];
+    if (!branch) throw new Error(`no branch t${num}-* in ${repo.root}`);
+    const wtLine = sh("git worktree list --porcelain", repo.root).split("\n\n").find((b) => b.includes(`branch refs/heads/${branch}`));
+    const dir = wtLine?.match(/^worktree (.+)$/m)?.[1];
+    if (!dir) throw new Error(`no worktree for ${branch}`);
+    console.log(`gate ${t.number}: ${branch} @ ${dir}`);
+    try {
+      sh("git rebase main", dir);
+      if (!existsSync(join(dir, "node_modules"))) sh("pnpm install --silent --config.strict-dep-builds=false", dir);
+      for (const c of repo.checks) { sh(c, dir); console.log(`  ok  ${c}`); }
+    } catch (err) {
+      try { sh("git rebase --abort", dir); } catch {}
+      const e = err as { stdout?: string; stderr?: string; message: string };
+      const tail = `${e.stdout ?? ""}${e.stderr ?? ""}`.trim().split("\n").slice(-15).join("\n") || e.message;
+      await api("POST", `/threads/${t.number}/rework`, { note: `Gate failed (rebase on main + checks). Fix and report again:\n${tail}` });
+      console.log(`  RED -> rework\n${tail}`);
+      return;
+    }
+    sh(`git merge --squash ${branch}`, repo.root);
+    sh(`git -c user.name=zley -c user.email=zley@codexsun.local commit -q -m "${t.title} (${t.number}, ${t.worker})" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"`, repo.root);
+    const sha = sh("git rev-parse --short HEAD", repo.root).trim();
+    await api("POST", `/threads/${t.number}/close`, { note: `Gate green. Merged to main as ${sha}.` });
+    console.log(`  GREEN -> merged ${sha}, ${t.number} closed`);
     return;
   }
 
