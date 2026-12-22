@@ -150,6 +150,8 @@ export async function lead(args: string[]) {
     try {
       sh("git rebase main", dir);
       if (!existsSync(join(dir, "node_modules"))) sh("pnpm install --silent --config.strict-dep-builds=false", dir);
+      const changed = sh(`git diff --name-only main...${branch}`, repo.root).trim().split("\n").filter((f) => f && f !== "report.md");
+      if (!changed.length) throw Object.assign(new Error("no code changes on the branch (only report.md or nothing)"), { stdout: "Branch has no code changes. Build the task, commit, then report." });
       for (const c of repo.checks) { sh(c, dir); console.log(`  ok  ${c}`); }
     } catch (err) {
       try { sh("git rebase --abort", dir); } catch {}
