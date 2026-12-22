@@ -9,6 +9,7 @@ import { loadConfig, saveConfig } from "./config.ts";
 // project code -> repo folder, worktree folder, checks. Extend as repos are added.
 const REPOS: Record<string, { root: string; wt: string; checks: string[] }> = {
   core: { root: "D:/workspace", wt: "D:/workspace/worktree", checks: ["pnpm -s -w typecheck", "pnpm -s -w build"] },
+  "core-app": { root: "D:/workspace/apps/core-app", wt: "D:/workspace/worktree", checks: ["pnpm -s typecheck", "pnpm -s build"] },
   coditz: { root: "D:/workspace/devkits/coditz", wt: "D:/workspace/worktree", checks: ["pnpm -s typecheck", "pnpm -s build"] },
 };
 const sh = (cmd: string, cwd: string) => execSync(cmd, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600_000 });
