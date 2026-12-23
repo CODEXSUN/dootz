@@ -111,10 +111,17 @@ export async function deliverCodex(chatId: string, message: string, cwd: string)
   // Queue only (no --resume): the CLI resume keeps our app-server as the chat writer ("open in another app").
   const args = [...pre, "queue", "--thread", chatId, "--message", message];
   const opts = { windowsHide: true, timeout: 60_000, maxBuffer: 512 * 1024, ...(cwd && existsSync(cwd) ? { cwd } : { cwd: dirname(exe) }) };
+  // The app-server starts the turn. If it is down the message only sits queued, so make sure it runs
+  // and treat a failed resume as a failed wake (never report it as delivered).
+  await ensureAppServer();
   try {
     const { stdout, stderr } = await run(exe, args, opts);
-    const wake = await resumeAndRelease(chatId).catch((e: Error) => `wake skipped: ${e.message}`);
-    return `${stdout}\n${stderr}\n${wake}`.replaceAll(message, "[message]").trim().slice(0, 400);
+    try {
+      const wake = await resumeAndRelease(chatId);
+      return `${stdout}\n${stderr}\n${wake}`.replaceAll(message, "[message]").trim().slice(0, 400);
+    } catch (e) {
+      throw new Error(`queued, but the chat was not started: ${(e as Error).message}`);
+    }
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string; message?: string };
     const out = `${e.stdout ?? ""}\n${e.stderr ?? ""}`.replaceAll(message, "[message]");

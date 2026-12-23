@@ -161,7 +161,12 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
           if (Date.now() - (wokeAt.get(worker) ?? 0) < WAKE_EVERY) return;
           const d = list[0];
           if (d.tool !== "codex") return;
-          if (!opts.dry && chatState(d.chat_id).state === "running") return; // busy chat: it will pick up its messages; never pile up wakes
+          if (!opts.dry) {
+            // busy chat: it will pick up its messages; never pile up wakes. A "running" chat that has not
+            // written for 30 min is a dead turn (closed app, crash), so it is woken like an idle one.
+            const c = chatState(d.chat_id);
+            if (c.state === "running" && c.quietSec < 1_800) return;
+          }
           wokeAt.set(worker, Date.now());
           acted++;
           if (opts.dry) { log(`wake ${worker} (dry, ${list.length} queued)`); return; }
