@@ -1,6 +1,6 @@
 // Codex adapter: find a chat by join code, deliver with `codex queue --resume`, confirm in the session file.
 import { execFile, spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -9,6 +9,21 @@ const run = promisify(execFile);
 const UUID = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 
 export const sessionsRoot = () => join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
+export type ChatOwnership = "free" | "held" | "unknown";
+
+/** Read-only probe of Codex's per-thread writer lock. Never mutate the lock file. */
+export function chatOwnership(chatId: string): ChatOwnership {
+  const file = join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "thread-writer-locks", `${chatId}.lock`);
+  if (!existsSync(file)) return "free";
+  try {
+    const fd = openSync(file, "r");
+    try { readSync(fd, Buffer.alloc(1), 0, 1, 0); }
+    finally { closeSync(fd); }
+    return "free";
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EBUSY" ? "held" : "unknown";
+  }
+}
 
 /** Session files changed in the last `hours`, newest first. */
 function recentSessionFiles(hours = 48): string[] {
