@@ -1,5 +1,9 @@
 # Changelog: dootz
 
+## 1.0.3 (23 Dec 2026)
+- Added planner commands for wakes, queue placement, summaries, and task posting options.
+- Added fake-Coditz tests for command routes, request bodies, output, and API errors.
+
 ## 1.0.2 (23 Dec 2026)
 - One rule for every wake (`src/wake.ts`): messages and "continue" nudges share it. No second line while the last one still waits in the chat; the same messages wake again after 15 minutes at the earliest. Remembered over a restart.
 - A chat open in the Codex window gets one queued line and is never resumed. A chat nobody owns is started and released. Owner unknown: not touched.

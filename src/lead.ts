@@ -20,9 +20,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function flags(args: string[]) {
   const out: Record<string, string> = {};
   const rest: string[] = [];
+  const booleanFlags = new Set(["end", "hold", "release", "warm"]);
   for (let i = 0; i < args.length; i++) {
-    if (args[i].startsWith("--")) { out[args[i].slice(2)] = args[i + 1] ?? ""; i++; }
-    else rest.push(args[i]);
+    if (!args[i].startsWith("--")) { rest.push(args[i]); continue; }
+    const key = args[i].slice(2);
+    if (booleanFlags.has(key)) { out[key] = "true"; continue; }
+    const value = args[i + 1];
+    if (value && !value.startsWith("--")) { out[key] = value; i++; }
+    else out[key] = "";
   }
   return { f: out, rest };
 }
@@ -51,7 +56,10 @@ export const LEAD_HELP = `Lead (sundar / zley) - one command per chore:
   dootz lead raw <sundar|zley|coditz> <text|--file f>   append to the raw log`;
 
 /** Commands a planner / junior planner may run under its own name: dootz <me> <cmd>. */
-export const PLANNER_COMMANDS = ["board", "post", "say", "thread", "close", "rework", "reopen", "unassign", "cancel"];
+export const PLANNER_COMMANDS = [
+  "board", "post", "say", "thread", "close", "rework", "reopen", "unassign", "cancel",
+  "wake", "resend", "stop", "hold", "unhold", "needs", "summary", "queue", "place",
+];
 
 /**
  * Lead commands. With `as` they run with that planner's own token, so coditz records the planner as the author and
@@ -77,6 +85,88 @@ export async function lead(args: string[], as?: { token: string; name: string })
       console.log(`${w.name.padEnd(8)} ${w.role.padEnd(10)} ${w.state.padEnd(8)} ${w.bound ? "bound " : "      "} ${String(w.last_seen_at ?? "").padEnd(19)} ${t ? `${t.number} ${t.title}` : ""}`);
     }
     if (b.open.length) console.log(`open: ${b.open.map((t) => `${t.number}->${t.worker ?? "any"}`).join(", ")}`);
+    return;
+  }
+
+  if (cmd === "wake") {
+    const [worker, ...note] = rest;
+    if (!worker) throw new Error("usage: dootz <planner> wake <worker> [note]");
+    const wake = await api<Json>("POST", `/workers/${encodeURIComponent(worker)}/wake`, note.length ? { note: note.join(" ") } : {});
+    console.log(`${wake.id ?? "wake"} ${wake.worker ?? worker} ${wake.status ?? "open"}: ${wake.reason ?? "requested"}`);
+    return;
+  }
+
+  if (cmd === "resend") {
+    const target = rest[0];
+    if (!target || !/^(T|d)?\d+$/i.test(target)) throw new Error("usage: dootz <planner> resend <T#|d#>");
+    const isDelivery = /^d/i.test(target);
+    const id = target.replace(/^(T|d)/i, "");
+    const wake = await api<Json>("POST", isDelivery ? `/deliveries/${id}/resend` : `/threads/${id}/resend`);
+    console.log(`${wake.id ?? "wake"} ${wake.worker ?? ""} ${wake.status ?? "open"}: ${wake.reason ?? `resent ${target}`}`);
+    return;
+  }
+
+  if (cmd === "stop") {
+    const worker = rest[0];
+    if (!worker) throw new Error("usage: dootz <planner> stop <worker>");
+    const wakes = await api<Json[]>("GET", `/wakes?worker=${encodeURIComponent(worker)}`);
+    const open = wakes.find((wake) => wake.status === "open");
+    if (!open) throw new Error(`no waiting wake for ${worker}`);
+    const result = await api<Json>("POST", `/wakes/${open.id}/stop`);
+    console.log(`${worker}: ${result.status ?? "stopped"}`);
+    return;
+  }
+
+  if (cmd === "hold" || cmd === "unhold") {
+    const target = rest[0];
+    if (!target) throw new Error(`usage: dootz <planner> ${cmd} <worker|T#>`);
+    const hold = cmd === "hold";
+    const isThread = /^T?\d+$/i.test(target);
+    const path = isThread ? `/threads/${target.replace(/^T/i, "")}/queue` : `/workers/${encodeURIComponent(target)}/wakes`;
+    await api("PATCH", path, { hold });
+    console.log(`${target}: ${hold ? "held" : "unheld"}`);
+    return;
+  }
+
+  if (cmd === "needs") {
+    const needed = await api<Json[]>("GET", "/wakes/needed");
+    if (!needed.length) console.log("No wakes needed.");
+    else for (const item of needed) console.log(`${item.worker}: ${item.why} (${item.since ?? "unknown"}; last ${item.last_wake ?? "never"})`);
+    return;
+  }
+
+  if (cmd === "summary") {
+    const summary = await api<Json>("GET", "/me/summary");
+    console.log(summary.text ?? "Nothing needs you.");
+    if (Array.isArray(summary.items)) {
+      for (const item of summary.items as Json[]) {
+        console.log(`- ${item.thread ?? "item"} ${item.kind ?? ""}: ${item.text ?? item.title ?? ""}`);
+      }
+    }
+    return;
+  }
+
+  if (cmd === "queue") {
+    const { f, rest: args } = flags(rest);
+    const worker = f.worker || args[0];
+    const result = await api<Json>("GET", `/queue${worker ? `?worker=${encodeURIComponent(worker)}` : ""}`);
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+
+  if (cmd === "place") {
+    const [thread, ...options] = rest;
+    if (!thread || !/^T?\d+$/i.test(thread)) throw new Error("usage: dootz <planner> place T# --before T# | --end | --worker w | --release");
+    const { f } = flags(options);
+    if (!f.before && !f.end && !f.worker && !f.release) throw new Error("place needs --before, --end, --worker, or --release");
+    if (f.before && f.end) throw new Error("use either --before or --end");
+    const body: Record<string, unknown> = {};
+    if (f.before) body.before = f.before;
+    if (f.end) body.before = null;
+    if (f.worker) body.worker = f.worker;
+    if (f.release) body.hold = false;
+    await api("PATCH", `/threads/${thread.replace(/^T/i, "")}/queue`, body);
+    console.log(`${thread}: placed`);
     return;
   }
 
@@ -127,6 +217,13 @@ export async function lead(args: string[], as?: { token: string; name: string })
     const { f } = flags(rest);
     for (const k of ["project", "title", "worker", "file"]) if (!f[k]) throw new Error(`--${k} is required`);
     if (!existsSync(f.file)) throw new Error(`no file ${f.file}`);
+    const after = "after" in f ? f.after.split(",").map((value) => value.trim()).filter(Boolean) : undefined;
+    if ("after" in f && !after?.length) throw new Error("--after needs one or more task numbers");
+    let priority: number | undefined;
+    if ("priority" in f) {
+      priority = Number(f.priority);
+      if (!Number.isInteger(priority) || priority < 1 || priority > 5) throw new Error("--priority must be a whole number from 1 to 5");
+    }
     const { code } = await api<{ code: string }>("GET", "/prompts/next-code");
     const prompt = await api<Json>("POST", "/prompts", { code, project: f.project, title: f.title, body: "(thread pending)", status: "draft" });
     let warm = "";
@@ -142,6 +239,13 @@ export async function lead(args: string[], as?: { token: string; name: string })
       warm = `\n\n**Warm start:** worktree ready at \`${dir}\` on branch \`${branch}\` (deps installed). Skip worktree creation; start coding.`;
     }
     const t = await api<Json>("POST", "/threads", { project: f.project, title: f.title, prompt: code, worker: f.worker });
+    if (after || priority !== undefined || f.hold) {
+      const queue: Record<string, unknown> = {};
+      if (after) queue.after = after;
+      if (priority !== undefined) queue.priority = priority;
+      if (f.hold) queue.hold = true;
+      await api("PATCH", `/threads/${String(t.number).replace(/^T/i, "")}/queue`, queue);
+    }
     const body = readFileSync(f.file, "utf8").replaceAll("{T}", String(t.number).slice(1)).replaceAll("{CODE}", code) + warm;
     await api("PATCH", `/prompts/${prompt.uuid}`, { body, status: "sent" });
     console.log(`${code} ${t.number} -> ${f.worker}: ${f.title}`);

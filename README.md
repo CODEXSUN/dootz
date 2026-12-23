@@ -54,6 +54,23 @@ dootz co1 report T5 --file report.md
 dootz co9 answer T5 "5500"          supervisor
 ```
 
+## Planner queue commands
+
+Planner commands call coditz directly. Coditz keeps wake policy, access checks, and queue rules.
+
+```powershell
+dootz zley wake co1 [note]
+dootz zley resend T5                 # or resend d42 for a delivery
+dootz zley stop co1
+dootz zley hold co1                  # or hold T5
+dootz zley unhold co1                # or unhold T5
+dootz zley needs
+dootz zley summary
+dootz zley queue [--worker co1]
+dootz zley place T5 --before T8      # --end, --worker co1, or --release
+dootz zley post --project p --title t --worker co1 --file prompt.md --after T2,T3 --priority 2 --hold
+```
+
 ## Env
 
 - `CODITZ_URL`: overrides the coditz URL
