@@ -54,6 +54,26 @@ dootz co1 report T5 --file report.md
 dootz co9 answer T5 "5500"          supervisor
 ```
 
+## Planner queue commands
+
+Planners can request a wake, resend one task or delivery, stop a pending wake, and hold work:
+
+```powershell
+dootz zley wake co1 [note]
+dootz zley resend T5
+dootz zley resend d42
+dootz zley stop co1
+dootz zley hold co1                 # or hold T5
+dootz zley unhold co1               # or unhold T5
+dootz zley needs
+dootz zley summary
+dootz zley queue [--worker co1]
+dootz zley place T5 --before T8     # --end, --worker co1, or --release
+dootz zley post --project p --title t --worker co1 --file prompt.md --after T2,T3 --priority 2 --hold
+```
+
+The planner commands call coditz directly. Wake policy, team access, and queue rules stay on the coditz API.
+
 ## Env
 
 - `CODITZ_URL`: overrides the coditz URL
