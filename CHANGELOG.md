@@ -1,5 +1,13 @@
 # Changelog: dootz
 
+## 1.0.2 (23 Dec 2026)
+- One rule for every wake (`src/wake.ts`): messages and "continue" nudges share it. No second line while the last one still waits in the chat; the same messages wake again after 15 minutes at the earliest. Remembered over a restart.
+- A chat open in the Codex window gets one queued line and is never resumed. A chat nobody owns is started and released. Owner unknown: not touched.
+- The app-server is started only when a chat needs it, and before anything is queued.
+- A start that fails does not queue the same line again.
+- Quiet time comes from the last line in the session file. The file date is wrong on Windows while the window has the chat open.
+- Never wakes a running chat. Removed: jam check, `--push`.
+
 ## 1.0.1 (22 Dec 2026)
 - #1 dootz messenger: join (auto-bind Codex chat by code), relay, worker commands
 - #2 Queue lives in coditz; wake instead of filling the Codex queue; lead scripts

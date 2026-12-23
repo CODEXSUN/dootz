@@ -12,7 +12,7 @@ const HELP = `dootz - coditz messenger (Codex workers)
 Owner / relay:
   dootz setup [url]                 set coditz url (default http://127.0.0.1:5500)
   dootz relay-token <token>         save the relay token (worker 'dootz')
-  dootz relay [--once] [--dry] [--every 5] [--push]   (--push = old mode: every message into Codex queue)
+  dootz relay [--once] [--dry]      wake idle workers, one line per chat
   dootz pause | resume | status
 
 Worker (run inside your own Codex chat):
@@ -87,7 +87,8 @@ async function main(argv: string[]) {
   }
   if (cmd === "relay") {
     const every = rest.indexOf("--every");
-    await relay({ once: rest.includes("--once"), dry: rest.includes("--dry"), intervalSec: every >= 0 ? Number(rest[every + 1]) : 5 , legacy: rest.includes("--push") });
+    if (rest.includes("--push")) throw new Error("--push is gone: it flooded the chats. Messages wait in coditz; the relay sends one wake.");
+    await relay({ once: rest.includes("--once"), dry: rest.includes("--dry"), intervalSec: every >= 0 ? Number(rest[every + 1]) : 5  });
     return;
   }
   if (cmd === "join") {

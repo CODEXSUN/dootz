@@ -90,8 +90,9 @@ test("dootz binds a Codex chat and relays the full thread flow", { skip: !URL_ }
   assert.ok(pending.length > 0, "messages stay queued in coditz");
   // pull: the worker takes its own messages
   assert.match(cli("co1", "wait", "--max", "1"), /---/);
-  // legacy push: every remaining message is pushed and marked delivered
-  assert.match(cli("relay", "--once", "--dry", "--push"), /delivered|^\s*$/m);
+  // the old push mode is gone; the other worker reads its own messages too
+  assert.match(cliFails("relay", "--once", "--dry", "--push"), /--push is gone/);
+  assert.match(cli("co9", "wait", "--max", "1"), /---/);
   pending = await lead("GET", "/deliveries/pending");
   assert.equal(pending.length, 0);
   const all = await lead("GET", "/deliveries");

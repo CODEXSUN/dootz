@@ -1,6 +1,6 @@
-// Codex adapter: find a chat by join code, deliver with `codex queue --resume`, confirm in the session file.
+// Codex adapter: find a chat by join code, see who owns it, wake it without taking it over.
 import { execFile, spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, readSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -9,35 +9,34 @@ const run = promisify(execFile);
 const UUID = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 
 export const sessionsRoot = () => join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
-export type ChatOwnership = "free" | "held" | "unknown";
 
-/** Read-only probe of Codex's per-thread writer lock. Never mutate the lock file. */
-export function chatOwnership(chatId: string): ChatOwnership {
-  const file = join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "thread-writer-locks", `${chatId}.lock`);
-  if (!existsSync(file)) return "free";
+export type ChatOwner = "free" | "held" | "unknown";
+/** Who writes to this chat now? Codex holds a lock on <chat>.lock while a window or app-server has the chat loaded.
+ *  Read-only check: reading a locked file gives EBUSY. A lock file without a lock means nothing. */
+export function chatOwner(chatId: string): ChatOwner {
+  const file = join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "thread-writer-locks", `${chatId.toLowerCase()}.lock`);
+  let fd: number | undefined;
   try {
-    const fd = openSync(file, "r");
-    try { readSync(fd, Buffer.alloc(1), 0, 1, 0); }
-    finally { closeSync(fd); }
+    fd = openSync(file, "r");
+    readSync(fd, Buffer.alloc(1), 0, 1, 0);
     return "free";
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EBUSY" ? "held" : "unknown";
-  }
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "ENOENT" ? "free" : code === "EBUSY" ? "held" : "unknown";
+  } finally { if (fd !== undefined) closeSync(fd); }
 }
 
-function allSessionFiles(): string[] {
-  const root = sessionsRoot();
-  if (!existsSync(root)) return [];
-  const out: string[] = [];
-  const walk = (dir: string) => {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const p = join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (UUID.test(e.name)) out.push(p);
-    }
-  };
-  walk(root);
-  return out;
+const sessionPaths = new Map<string, string>();
+/** Session file of one chat, found by its id. The file date is not used: Windows does not update it while Codex has the file open. */
+function sessionFile(chatId: string): string | null {
+  const id = chatId.toLowerCase();
+  const known = sessionPaths.get(id);
+  if (known && existsSync(known)) return known;
+  if (!existsSync(sessionsRoot())) return null;
+  const hit = readdirSync(sessionsRoot(), { recursive: true }).map(String).find((f) => f.toLowerCase().endsWith(`${id}.jsonl`));
+  if (!hit) return null;
+  sessionPaths.set(id, join(sessionsRoot(), hit));
+  return join(sessionsRoot(), hit);
 }
 
 /** Session files changed in the last `hours`, newest first. */
@@ -135,68 +134,71 @@ export async function ensureAppServer(): Promise<string> {
   throw new Error(`app-server did not start on ${remote}`);
 }
 
-/** Queue a message into the bound chat and ask Codex to resume it through the local app-server. */
+/** Chats where our message is queued but the start failed: a later try must not queue it again. */
+const queuedNotStarted = new Set<string>();
+
+/** Wake a chat with one message. Open in the Codex window: queue only, the window starts it itself and stays the owner.
+ *  Owned by nobody: queue, start it through the app-server and release it at once. */
 export async function deliverCodex(chatId: string, message: string, cwd: string): Promise<string> {
   const { exe, pre } = codexCommand();
-  // Queue only (no --resume): the CLI resume keeps our app-server as the chat writer ("open in another app").
+  // Never --resume here: the CLI resume keeps our app-server as the chat writer ("open in another app").
   const args = [...pre, "queue", "--thread", chatId, "--message", message];
   const opts = { windowsHide: true, timeout: 60_000, maxBuffer: 512 * 1024, ...(cwd && existsSync(cwd) ? { cwd } : { cwd: dirname(exe) }) };
-  const owner = chatOwnership(chatId);
-  if (owner === "unknown") throw new Error("unknown owner");
-  if (owner === "held") {
-    await run(exe, args, opts);
-    return "queued; window runs it";
-  }
-  // The app-server starts the turn. If it is down the message only sits queued, so make sure it runs
-  // and treat a failed resume as a failed wake (never report it as delivered).
-  await ensureAppServer();
-  try {
-    const { stdout, stderr } = await run(exe, args, opts);
-    try {
-      const wake = await resumeAndRelease(chatId);
-      return `${stdout}\n${stderr}\n${wake}`.replaceAll(message, "[message]").trim().slice(0, 400);
-    } catch (e) {
-      const why = (e as Error).message;
-      // The Codex window (or another client) owns the chat: it runs queued messages itself. Delivered.
-      if (/active writer/i.test(why)) return `${stdout}\nqueued; chat is open in the Codex window, which runs it`.trim().slice(0, 400);
-      throw new Error(`queued, but the chat was not started: ${why}`);
+  const queue = async () => {
+    if (queuedNotStarted.has(chatId)) return;
+    try { await run(exe, args, opts); }
+    catch (err) {
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      throw new Error((`${e.stdout ?? ""}\n${e.stderr ?? ""}`.trim() || e.message || "codex queue failed").replaceAll(message, "[message]").slice(0, 400));
     }
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; message?: string };
-    const out = `${e.stdout ?? ""}\n${e.stderr ?? ""}`.replaceAll(message, "[message]");
-    if (/queued/i.test(out)) return out.trim().slice(0, 400);
-    throw new Error((out.trim() || e.message || "codex queue failed").slice(0, 400));
+    queuedNotStarted.add(chatId);
+  };
+  const owner = chatOwner(chatId);
+  if (owner === "unknown") throw new Error("chat owner unknown: not touched");
+  if (owner === "held") {
+    await queue();
+    queuedNotStarted.delete(chatId);
+    return "queued; the Codex window runs it";
+  }
+  await ensureAppServer(); // before queueing: with no server nothing may be left behind in the chat
+  await queue();
+  try {
+    const wake = await resumeAndRelease(chatId);
+    queuedNotStarted.delete(chatId);
+    return `queued; ${wake}`;
+  } catch (e) {
+    const why = (e as Error).message;
+    if (/active writer/i.test(why)) { queuedNotStarted.delete(chatId); return "queued; the Codex window runs it"; } // opened in between
+    throw new Error(`queued, but the chat was not started: ${why}`);
   }
 }
 
-/** Confirm the message reached the chat: its marker appears in a user message of the session file. */
-export function confirmInChat(chatId: string, marker: string): boolean {
-  for (const file of recentSessionFiles(72)) {
-    if (!file.toLowerCase().includes(chatId)) continue;
-    return userMessageHas(readFileSync(file, "utf8").split(/\r?\n/), marker);
-  }
-  return false;
-}
-
-/** Live chat state from its session file: running (turn in progress) or idle (turn finished), with seconds since last write. */
-export function chatState(chatId: string): { state: "running" | "idle" | "unknown"; quietSec: number } {
-  for (const file of allSessionFiles()) {
-    if (!file.toLowerCase().includes(chatId)) continue;
-    const tail = readFileSync(file, "utf8").slice(-20_000);
-    const complete = tail.trimEnd().split(/\r?\n/).at(-1);
-    let quietSec = -1;
-    try {
-      const row = JSON.parse(complete ?? "");
-      const raw = row.timestamp;
-      const ts = typeof raw === "number" ? raw : typeof raw === "string" ? Date.parse(raw) : NaN;
-      if (Number.isFinite(ts)) quietSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
-    } catch {}
+export type ChatState = { state: "running" | "idle" | "unknown"; quietSec: number; lastAt: number };
+/** Live chat state from the end of its session file: running or idle, and the time of the last complete line. */
+export function chatState(chatId: string, now = Date.now()): ChatState {
+  const file = sessionFile(chatId);
+  if (!file) return { state: "unknown", quietSec: -1, lastAt: 0 };
+  const fd = openSync(file, "r");
+  let tail: string;
+  try {
+    const size = fstatSync(fd).size;
+    const buf = Buffer.alloc(Math.min(size, 512 * 1024));
+    readSync(fd, buf, 0, buf.length, size - buf.length);
+    tail = buf.toString("utf8");
+  } finally { closeSync(fd); }
+  let lastAt = 0;
+  let state: "running" | "idle" = "running"; // no start or end in this part: one long turn
+  for (const line of tail.split("\n").reverse()) {
+    let r: { timestamp?: string; type?: string; payload?: { type?: string } };
+    try { r = JSON.parse(line); } catch { continue; } // half a line at either end
+    if (!lastAt) lastAt = Date.parse(r.timestamp ?? "") || 0;
+    const kind = r.type === "event_msg" ? r.payload?.type : undefined;
     // a turn stopped by hand ends with turn_aborted, not task_complete: that chat is idle too
-    const done = Math.max(tail.lastIndexOf("\"task_complete\""), tail.lastIndexOf("\"turn_aborted\""));
-    const started = Math.max(tail.lastIndexOf("\"task_started\""), tail.lastIndexOf("\"user_message\""));
-    return { state: done > started ? "idle" : "running", quietSec };
+    if (kind === "task_complete" || kind === "turn_aborted") { state = "idle"; break; }
+    if (kind === "task_started" || kind === "user_message") break;
   }
-  return { state: "unknown", quietSec: -1 };
+  if (!lastAt) return { state: "unknown", quietSec: -1, lastAt: 0 };
+  return { state, quietSec: Math.max(0, Math.round((now - lastAt) / 1000)), lastAt };
 }
 
 /** Wake the chat the way old zuno did: resume over a short-lived socket with thread_unload_delay_secs=2,
@@ -211,7 +213,7 @@ export function resumeAndRelease(threadId: string, timeoutMs = 15_000): Promise<
       if (err) reject(err); else resolve(`resumed (${status})`);
     };
     const t = setTimeout(() => finish(new Error("resume timeout")), timeoutMs);
-    ws.addEventListener("open", () => ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "dootz", title: "dootz", version: "1.0.1" }, capabilities: null } })));
+    ws.addEventListener("open", () => ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "dootz", title: "dootz", version: "1.0.2" }, capabilities: null } })));
     ws.addEventListener("message", (ev) => {
       let r: { id?: number; error?: { message?: string }; result?: { thread?: { status?: { type?: string } } } };
       try { r = JSON.parse(String(ev.data)); } catch { return; }

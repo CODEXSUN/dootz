@@ -1,96 +1,52 @@
-// Relay: the queue lives in coditz/dootz, never in Codex. Workers in listen mode pull their own
-// messages (dootz <w> wait) and coditz hides them from this feed. For a worker NOT listening, the
-// relay sends ONE short wake-up into its chat (at most every 10 min) and leaves the messages queued here.
-// Fast path: long-poll coditz (?wait=25) so a new delivery is picked up at once,
-// deliver to different workers in parallel (in order per worker), confirm in the background.
+// Relay: the queue lives in coditz, never in Codex. Workers in listen mode pull their own messages
+// (dootz <w> wait) and coditz hides them from this feed. For a worker NOT listening, the relay puts ONE
+// short wake-up line into its idle chat and leaves the messages in coditz until the worker reads them.
+// Every wake goes through wake() below and the one rule in wake.ts.
 import { call, type Json } from "./coditz.ts";
-import { chatOwnership, chatState, confirmInChat, deliverCodex, ensureAppServer } from "./codex.ts";
+import { chatOwner, chatState, deliverCodex } from "./codex.ts";
 import { isPaused, loadConfig } from "./config.ts";
+import { loadWakes, saveWakes, whyNotWake } from "./wake.ts";
 
-type Pending = { id: number; worker: string; thread: string | null; kind: string; body: string; tool: string; chat_id: string; cwd: string };
-type JamThread = { number: string; worker: string | null; status: string; updated_at?: string | Date };
+type Pending = { id: number; worker: string; tool: string; chat_id: string; cwd: string };
+type BoardWorker = { name: string; chat_id?: string | null; thread?: Json | null };
 
-const marker = (id: number) => `[dootz d${id}]`;
 const log = (msg: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${msg}`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function relay(opts: { once: boolean; dry: boolean; intervalSec: number; legacy?: boolean }) {
+export async function relay(opts: { once: boolean; dry: boolean; intervalSec: number }) {
   const cfg = loadConfig();
   if (!cfg.relay_token) throw new Error("No relay token. Run: dootz relay-token <token>");
   const token = cfg.relay_token;
-  const awaiting = new Map<number, { chat: string; until: number; at: number }>();
-  const inFlight = new Set<number>();
-  const wokeAt = new Map<string, number>();
-  const jamWakeAt = new Map<string, number>();
-  const WAKE_EVERY = 15 * 60_000; // never stack wake lines in a chat
-  const wokeFor = new Map<string, number>(); // highest delivery id a worker was woken for
-  const status = (id: number, s: string, detail: string) =>
-    call<Json>(cfg.url, token, "POST", `/deliveries/${id}/status`, { status: s, detail: detail.slice(0, 480) });
+  const wakes = loadWakes();
 
-  log(`relay on ${cfg.url}${opts.dry ? " (dry run)" : ""}. Ctrl+C to stop; 'dootz pause' to hold.`);
-  if (!opts.dry) {
-    try { log(await ensureAppServer()); }
-    catch (err) { log(`app-server unavailable: ${(err as Error).message}`); }
+  /** The only door into a chat. Returns true when a wake was sent (or would be, in a dry run). */
+  async function wake(kind: "message" | "continue", worker: string, chatId: string, cwd: string, newest: number, line: string): Promise<boolean> {
+    if (opts.dry) { log(`wake ${worker} (dry, ${kind})`); return true; }
+    const now = Date.now();
+    const last = wakes.get(worker);
+    if (whyNotWake({ kind, newest, chat: chatState(chatId, now), owner: chatOwner(chatId), last, now })) return false;
+    // Remembered before sending: a failed wake also counts, so nothing is tried in a loop.
+    wakes.set(worker, { at: now, newest: Math.max(newest, last?.newest ?? 0) });
+    saveWakes(wakes);
+    try { log(`wake -> ${worker} (${kind}): ${await deliverCodex(chatId, line, cwd)}`); }
+    catch (err) { log(`wake ${worker} FAILED (${kind}): ${(err as Error).message}`); }
+    return true;
   }
 
-  // Background confirmer: every 1.5 s look for markers in chat session files.
-  const confirmTimer = setInterval(async () => {
-    for (const [id, a] of awaiting) {
-      if (confirmInChat(a.chat, marker(id))) {
-        awaiting.delete(id);
-        await status(id, "confirmed", `seen in chat after ${((Date.now() - a.at) / 1000).toFixed(1)}s`).catch(() => {});
-        log(`d${id} confirmed (${((Date.now() - a.at) / 1000).toFixed(1)}s)`);
-      } else if (Date.now() > a.until) awaiting.delete(id);
-    }
-  }, 1_500);
+  log(`relay on ${cfg.url}${opts.dry ? " (dry run)" : ""}. Ctrl+C to stop; 'dootz pause' to hold.`);
 
-  // Watchdog: a worker with an active thread whose chat turn has ended (Codex said "continuing" and stopped)
-  // gets one nudge to keep working, at most every 5 min. Checked every 30 s.
-  const nudgedAt = new Map<string, number>();
-  const ACTIVE = ["claimed", "working"];
+  // A worker with an active thread whose chat turn has ended gets a "continue" line. Checked every 30 s.
   const watchdog = setInterval(async () => {
     if (isPaused() || opts.dry) return;
     try {
-      const b = await call<{ workers: { name: string; chat_id?: string | null; thread?: Json | null }[] }>(cfg.url, cfg.lead_token ?? token, "GET", "/board");
+      const b = await call<{ workers: BoardWorker[] }>(cfg.url, cfg.lead_token ?? token, "GET", "/board");
       for (const w of b.workers) {
-        const t = w.thread as Json | null;
-        if (!w.chat_id || !t || !ACTIVE.includes(String(t.status))) continue;
-        const s = chatState(w.chat_id);
-        if (s.state !== "idle" || s.quietSec < 60 || chatOwnership(w.chat_id) === "unknown") continue;
-        if (Date.now() - (nudgedAt.get(w.name) ?? 0) < 15 * 60_000) continue;
-        nudgedAt.set(w.name, Date.now());
-        await deliverCodex(w.chat_id, `[dootz] ${t.number} is still open but your chat stopped. Continue the work now and do not end your turn until the code is committed and reported:\ndootz ${w.name} report ${t.number} --file report.md\nReport format: Changes / Commit / Checks / Assumptions / Open. Then END your turn (release the chat).`, process.cwd());
-        log(`watchdog -> ${w.name} (${t.number} open, chat idle ${s.quietSec}s)`);
+        const t = w.thread;
+        if (!w.chat_id || !t || !["claimed", "working"].includes(String(t.status))) continue;
+        await wake("continue", w.name, w.chat_id, process.cwd(), 0, `[dootz] ${t.number} is still open but your chat stopped. Continue the work now and do not end your turn until the code is committed and reported:\ndootz ${w.name} report ${t.number} --file report.md\nReport format: Changes / Commit / Checks / Assumptions / Open. Then END your turn (release the chat).`);
       }
     } catch (err) { log(`watchdog error: ${(err as Error).message}`); }
   }, 30_000);
-
-  // Slow jam sweep is deliberately separate from delivery polling. It only
-  // wakes an idle assigned worker or escalates stale questions to the lead.
-  const jamCheck = setInterval(async () => {
-    if (isPaused() || opts.dry) return;
-    try {
-      const leadToken = cfg.lead_token ?? token;
-      const [board] = await Promise.all([
-        call<{ workers: { name: string; chat_id?: string | null; thread?: Json | null }[] }>(cfg.url, leadToken, "GET", "/board"),
-      ]);
-      void board; // all wake decisions are made by the normal pending-message path
-    } catch (err) { log(`jam check error: ${(err as Error).message}`); }
-  }, 120_000);
-
-  async function deliverOne(d: Pending) {
-    const t0 = Date.now();
-    if (d.tool !== "codex") { await status(d.id, "failed", `tool '${d.tool}' has no adapter yet`); return; }
-    try {
-      const out = opts.dry ? "dry run: not sent" : await deliverCodex(d.chat_id, `${d.body}\n\n${marker(d.id)}`, d.cwd);
-      await status(d.id, "delivered", `${out} (${Date.now() - t0}ms)`);
-      log(`d${d.id} -> ${d.worker} (${d.kind}) delivered in ${Date.now() - t0}ms`);
-      if (!opts.dry) awaiting.set(d.id, { chat: d.chat_id, until: Date.now() + 10 * 60_000, at: t0 });
-    } catch (err) {
-      await status(d.id, "failed", (err as Error).message);
-      log(`d${d.id} -> ${d.worker} FAILED: ${(err as Error).message}`);
-    }
-  }
 
   try {
     for (;;) {
@@ -105,54 +61,20 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
         pending = await call<Pending[]>(cfg.url, token, "GET", `/deliveries/pending?wait=${wait}`);
       } catch (err) {
         log(`coditz error: ${(err as Error).message}; retry in 3s`);
+        if (opts.once) return;
         await sleep(3_000);
         continue;
       }
-      // Group by worker: parallel across workers, in order within one worker.
       const byWorker = new Map<string, Pending[]>();
-      for (const d of pending) {
-        if (inFlight.has(d.id)) continue;
-        inFlight.add(d.id);
-        byWorker.set(d.worker, [...(byWorker.get(d.worker) ?? []), d]);
-      }
-      let acted = 0;
-      await Promise.all([...byWorker.entries()].map(async ([worker, list]) => {
-        try {
-          if (opts.legacy) { log("--push removed: use normal idle-chat wake mode"); return; }
-          const newest = Math.max(...list.map((x) => x.id));
-          const hasNew = newest > (wokeFor.get(worker) ?? 0);
-          if (!hasNew && Date.now() - (wokeAt.get(worker) ?? 0) < WAKE_EVERY) return;
-          const d = list[0];
-          if (d.tool !== "codex") return;
-          if (!opts.dry) {
-            // busy chat: it will pick up its messages; never pile up wakes. A "running" chat that has not
-            // written for 30 min is a dead turn (closed app, crash), so it is woken like an idle one.
-            const c = chatState(d.chat_id);
-            if (c.state !== "idle" || c.quietSec < 60) return;
-            if (chatOwnership(d.chat_id) === "unknown") return;
-          }
-          wokeAt.set(worker, Date.now());
-          wokeFor.set(worker, newest);
-          acted++;
-          if (opts.dry) { log(`wake ${worker} (dry, ${list.length} queued)`); return; }
-          await deliverCodex(d.chat_id, `[dootz] ${list.length} message(s) for you in coditz. Run: dootz ${worker} wait --max 5 , act on them (do the work, commit, report in the Changes/Commit/Checks/Assumptions/Open format), then END your turn to release the chat.`, d.cwd);
-          log(`wake -> ${worker} (${list.length} queued in coditz)`);
-        } catch (err) {
-          log(`wake ${worker} FAILED: ${(err as Error).message}`);
-        } finally {
-          for (const d of list) inFlight.delete(d.id);
-        }
+      for (const d of pending) byWorker.set(d.worker, [...(byWorker.get(d.worker) ?? []), d]);
+      const sent = await Promise.all([...byWorker].map(async ([worker, list]) => {
+        const d = list[0]!;
+        if (d.tool !== "codex") return false;
+        return wake("message", worker, d.chat_id, d.cwd, Math.max(...list.map((x) => x.id)), `[dootz] ${list.length} message(s) for you in coditz. Run: dootz ${worker} wait --max 5 , act on them (do the work, commit, report in the Changes/Commit/Checks/Assumptions/Open format), then END your turn to release the chat.`)
+          .catch((err: Error) => { log(`wake ${worker} FAILED: ${err.message}`); return false; });
       }));
-      if (opts.once) {
-        const until = Date.now() + 90_000;
-        while (awaiting.size && Date.now() < until) await sleep(1_000);
-        return;
-      }
-      if (!acted) await sleep(pending.length ? 3_000 : wait === 0 ? opts.intervalSec * 1000 : 0);
+      if (opts.once) return;
+      if (!sent.some(Boolean)) await sleep(pending.length ? 3_000 : 0);
     }
-  } finally {
-    clearInterval(confirmTimer);
-    clearInterval(watchdog);
-    clearInterval(jamCheck);
-  }
+  } finally { clearInterval(watchdog); }
 }
