@@ -56,7 +56,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
         const t = w.thread as Json | null;
         if (!w.chat_id || !t || !ACTIVE.includes(String(t.status))) continue;
         const s = chatState(w.chat_id);
-        if (s.state !== "idle" || s.quietSec < 60 || chatOwnership(w.chat_id) !== "free") continue;
+        if (s.state !== "idle" || s.quietSec < 60 || chatOwnership(w.chat_id) === "unknown") continue;
         if (Date.now() - (nudgedAt.get(w.name) ?? 0) < 15 * 60_000) continue;
         nudgedAt.set(w.name, Date.now());
         await deliverCodex(w.chat_id, `[dootz] ${t.number} is still open but your chat stopped. Continue the work now and do not end your turn until the code is committed and reported:\ndootz ${w.name} report ${t.number} --file report.md\nReport format: Changes / Commit / Checks / Assumptions / Open. Then END your turn (release the chat).`, process.cwd());
@@ -129,13 +129,12 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
             // written for 30 min is a dead turn (closed app, crash), so it is woken like an idle one.
             const c = chatState(d.chat_id);
             if (c.state !== "idle" || c.quietSec < 60) return;
-            if (chatOwnership(d.chat_id) !== "free") return;
+            if (chatOwnership(d.chat_id) === "unknown") return;
           }
           wokeAt.set(worker, Date.now());
           wokeFor.set(worker, newest);
           acted++;
           if (opts.dry) { log(`wake ${worker} (dry, ${list.length} queued)`); return; }
-          if (chatOwnership(d.chat_id) !== "free") return;
           await deliverCodex(d.chat_id, `[dootz] ${list.length} message(s) for you in coditz. Run: dootz ${worker} wait --max 5 , act on them (do the work, commit, report in the Changes/Commit/Checks/Assumptions/Open format), then END your turn to release the chat.`, d.cwd);
           log(`wake -> ${worker} (${list.length} queued in coditz)`);
         } catch (err) {

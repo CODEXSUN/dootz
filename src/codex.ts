@@ -25,6 +25,21 @@ export function chatOwnership(chatId: string): ChatOwnership {
   }
 }
 
+function allSessionFiles(): string[] {
+  const root = sessionsRoot();
+  if (!existsSync(root)) return [];
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (UUID.test(e.name)) out.push(p);
+    }
+  };
+  walk(root);
+  return out;
+}
+
 /** Session files changed in the last `hours`, newest first. */
 function recentSessionFiles(hours = 48): string[] {
   const root = sessionsRoot();
@@ -126,6 +141,12 @@ export async function deliverCodex(chatId: string, message: string, cwd: string)
   // Queue only (no --resume): the CLI resume keeps our app-server as the chat writer ("open in another app").
   const args = [...pre, "queue", "--thread", chatId, "--message", message];
   const opts = { windowsHide: true, timeout: 60_000, maxBuffer: 512 * 1024, ...(cwd && existsSync(cwd) ? { cwd } : { cwd: dirname(exe) }) };
+  const owner = chatOwnership(chatId);
+  if (owner === "unknown") throw new Error("unknown owner");
+  if (owner === "held") {
+    await run(exe, args, opts);
+    return "queued; window runs it";
+  }
   // The app-server starts the turn. If it is down the message only sits queued, so make sure it runs
   // and treat a failed resume as a failed wake (never report it as delivered).
   await ensureAppServer();
@@ -159,10 +180,17 @@ export function confirmInChat(chatId: string, marker: string): boolean {
 
 /** Live chat state from its session file: running (turn in progress) or idle (turn finished), with seconds since last write. */
 export function chatState(chatId: string): { state: "running" | "idle" | "unknown"; quietSec: number } {
-  for (const file of recentSessionFiles(72)) {
+  for (const file of allSessionFiles()) {
     if (!file.toLowerCase().includes(chatId)) continue;
-    const quietSec = Math.round((Date.now() - statSync(file).mtimeMs) / 1000);
     const tail = readFileSync(file, "utf8").slice(-20_000);
+    const complete = tail.trimEnd().split(/\r?\n/).at(-1);
+    let quietSec = -1;
+    try {
+      const row = JSON.parse(complete ?? "");
+      const raw = row.timestamp;
+      const ts = typeof raw === "number" ? raw : typeof raw === "string" ? Date.parse(raw) : NaN;
+      if (Number.isFinite(ts)) quietSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+    } catch {}
     // a turn stopped by hand ends with turn_aborted, not task_complete: that chat is idle too
     const done = Math.max(tail.lastIndexOf("\"task_complete\""), tail.lastIndexOf("\"turn_aborted\""));
     const started = Math.max(tail.lastIndexOf("\"task_started\""), tail.lastIndexOf("\"user_message\""));
