@@ -111,7 +111,7 @@ export function codexCommand(): { exe: string; pre: string[] } {
 
 export const codexRemote = () => process.env.CODEX_REMOTE ?? "ws://127.0.0.1:4599";
 
-async function ready(remote: string): Promise<boolean> {
+export async function ready(remote = codexRemote()): Promise<boolean> {
   const u = new URL(remote);
   u.protocol = u.protocol === "wss:" ? "https:" : "http:";
   u.pathname = "/readyz";
