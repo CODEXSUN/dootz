@@ -27,6 +27,7 @@ Worker (run inside your own Codex chat):
   dootz <worker> report <T#> <text | --file path>   (format: Changes/Commit/Checks/Assumptions/Open)
   dootz <worker> answer <T#> <text>   (supervisor)
   dootz <worker> note <T#> <text>
+  dootz <worker> raw <speaker> <text>  (planners: record the owner's exact words)
 `;
 
 const KINDS: Record<string, string> = { ack: "ack", progress: "progress", ask: "question", report: "report", answer: "answer", note: "note" };
@@ -115,6 +116,14 @@ async function main(argv: string[]) {
     return;
   }
   if (action === "next") { printThread(await call<Json>(cfg.url, token, "GET", "/me/next")); return; }
+  // Planner only (coditz checks the role): record the owner's exact words, e.g. dootz cos raw sundar "<text>".
+  if (action === "raw") {
+    const [speaker, ...words] = args;
+    if (!speaker || !words.length) throw new Error(`usage: dootz ${worker} raw <speaker> <exact text | --file path>`);
+    await call<Json>(cfg.url, token, "POST", "/raw-log", { speaker, body: textArg(words) });
+    console.log(`raw prompt recorded for ${speaker} (by ${worker})`);
+    return;
+  }
   const thread = args[0];
   if (!thread || !/^T?\d+$/i.test(thread)) throw new Error(`usage: dootz ${worker} ${action ?? "<action>"} <T#> ...`);
   const n = thread.toUpperCase().startsWith("T") ? thread.toUpperCase() : `T${thread}`;
