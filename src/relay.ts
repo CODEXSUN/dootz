@@ -21,9 +21,9 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
   const awaiting = new Map<number, { chat: string; until: number; at: number }>();
   const inFlight = new Set<number>();
   const wokeAt = new Map<string, number>();
-  const jamAttempts = new Map<number, number>();
   const jamWakeAt = new Map<string, number>();
-  const WAKE_EVERY = 60_000;
+  const WAKE_EVERY = 15 * 60_000; // never stack wake lines in a chat
+  const wokeFor = new Map<string, number>(); // highest delivery id a worker was woken for
   const status = (id: number, s: string, detail: string) =>
     call<Json>(cfg.url, token, "POST", `/deliveries/${id}/status`, { status: s, detail: detail.slice(0, 480) });
 
@@ -54,7 +54,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
         if (!w.chat_id || !t || !ACTIVE.includes(String(t.status))) continue;
         const s = chatState(w.chat_id);
         if (s.state !== "idle" || s.quietSec < 60) continue;
-        if (Date.now() - (nudgedAt.get(w.name) ?? 0) < 5 * 60_000) continue;
+        if (Date.now() - (nudgedAt.get(w.name) ?? 0) < 15 * 60_000) continue;
         nudgedAt.set(w.name, Date.now());
         await deliverCodex(w.chat_id, `[dootz] ${t.number} is still open but your chat stopped. Continue the work now and do not end your turn until the code is committed and reported:\ndootz ${w.name} report ${t.number} --file report.md\nReport format: Changes / Commit / Checks / Assumptions / Open. Then END your turn (release the chat).`, process.cwd());
         log(`watchdog -> ${w.name} (${t.number} open, chat idle ${s.quietSec}s)`);
@@ -79,7 +79,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
         if (!t.worker) continue;
         const w = workers.get(t.worker);
         if (!w?.chat_id || (w.thread as Json | null)?.status) continue;
-        if (Date.now() - (jamWakeAt.get(t.worker) ?? 0) < 120_000) continue;
+        if (Date.now() - (jamWakeAt.get(t.worker) ?? 0) < 15 * 60_000) continue;
         jamWakeAt.set(t.worker, Date.now());
         await deliverCodex(w.chat_id, `[dootz] Assigned ${t.number} is open. Run: dootz ${t.worker} claim ${t.number}`, process.cwd());
         log(`jam: woke idle ${t.worker} for ${t.number}`);
@@ -88,28 +88,14 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
         const updated = t.updated_at ? new Date(t.updated_at).getTime() : Date.now();
         if (Date.now() - updated < 120_000) continue;
         log(`jam: ${t.number} waiting over 2m; alerting lead`);
-        await call(cfg.url, leadToken, "POST", "/raw-log", { speaker: "sundar", body: `[dootz jam] ${t.number} has waited over 2 minutes; worker ${t.worker ?? "unknown"} needs a lead answer.` });
       }
-      for (const d of pending) {
-        const created = d.created_at ? new Date(d.created_at).getTime() : Date.now();
-        if (Date.now() - created < 300_000) continue;
-        const attempts = jamAttempts.get(d.id) ?? 0;
-        if (attempts === 0) {
-          jamAttempts.set(d.id, 1);
-          if (d.tool === "codex") await deliverCodex(d.chat_id, `[dootz] Retrying pending delivery d${d.id}. Run: dootz ${d.worker} wait --max 5`, d.cwd);
-          log(`jam: retried stale delivery d${d.id}`);
-        } else {
-          await status(d.id, "failed", "pending for over 5 minutes after one retry");
-          jamAttempts.delete(d.id);
-          log(`jam: failed stale delivery d${d.id} after retry`);
-        }
-      }
+      void pending; // messages never expire: they wait in coditz until the worker reads them
       for (const w of board.workers) {
         const t = w.thread as Json | null;
         if (!w.chat_id || !t || String(t.status) !== "working") continue;
         const s = chatState(w.chat_id);
         const key = `${w.name}:${String((t as Json).number)}`;
-        if (s.state !== "running" || s.quietSec < 900 || Date.now() - (jamWakeAt.get(key) ?? 0) < 120_000) continue;
+        if (s.state !== "running" || s.quietSec < 900 || Date.now() - (jamWakeAt.get(key) ?? 0) < 15 * 60_000) continue;
         jamWakeAt.set(key, Date.now());
         log(`jam: ${w.name} marked stuck; session unchanged ${s.quietSec}s`);
         await deliverCodex(w.chat_id, `[dootz] Your running session has not changed for 15 minutes. Resume work on ${String((t as Json).number)} and report when done.`, process.cwd());
@@ -158,7 +144,9 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
       await Promise.all([...byWorker.entries()].map(async ([worker, list]) => {
         try {
           if (opts.legacy) { for (const d of list) { await deliverOne(d); acted++; } return; }
-          if (Date.now() - (wokeAt.get(worker) ?? 0) < WAKE_EVERY) return;
+          const newest = Math.max(...list.map((x) => x.id));
+          const hasNew = newest > (wokeFor.get(worker) ?? 0);
+          if (!hasNew && Date.now() - (wokeAt.get(worker) ?? 0) < WAKE_EVERY) return;
           const d = list[0];
           if (d.tool !== "codex") return;
           if (!opts.dry) {
@@ -168,6 +156,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
             if (c.state === "running" && c.quietSec < 1_800) return;
           }
           wokeAt.set(worker, Date.now());
+          wokeFor.set(worker, newest);
           acted++;
           if (opts.dry) { log(`wake ${worker} (dry, ${list.length} queued)`); return; }
           await deliverCodex(d.chat_id, `[dootz] ${list.length} message(s) for you in coditz. Run: dootz ${worker} wait --max 5 , act on them (do the work, commit, report in the Changes/Commit/Checks/Assumptions/Open format), then END your turn to release the chat.`, d.cwd);

@@ -120,7 +120,10 @@ export async function deliverCodex(chatId: string, message: string, cwd: string)
       const wake = await resumeAndRelease(chatId);
       return `${stdout}\n${stderr}\n${wake}`.replaceAll(message, "[message]").trim().slice(0, 400);
     } catch (e) {
-      throw new Error(`queued, but the chat was not started: ${(e as Error).message}`);
+      const why = (e as Error).message;
+      // The Codex window (or another client) owns the chat: it runs queued messages itself. Delivered.
+      if (/active writer/i.test(why)) return `${stdout}\nqueued; chat is open in the Codex window, which runs it`.trim().slice(0, 400);
+      throw new Error(`queued, but the chat was not started: ${why}`);
     }
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string; message?: string };
