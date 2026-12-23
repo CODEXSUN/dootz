@@ -30,7 +30,7 @@ Worker (run inside your own Codex chat):
   dootz <worker> raw <speaker> <text>  (planners: record the owner's exact words)
   dootz <planner> board | post --project p --title t --worker w --file f | say <w> <text> | thread <T#> | close|rework <T#> [note]
   dootz <planner> wake <worker> | resend <T#|d#> | stop <worker> | hold|unhold <worker|T#>
-  dootz <planner> needs | summary | queue [--worker w] | place T# --before T# | --end | --worker w | --release
+  dootz <planner> needs | summary | queue [--worker w] [--json] | place T# --before T# | --end | --worker w | --release
 `;
 
 const KINDS: Record<string, string> = { ack: "ack", progress: "progress", ask: "question", report: "report", answer: "answer", note: "note" };

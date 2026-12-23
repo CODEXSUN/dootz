@@ -35,13 +35,13 @@ test("planner queue commands call coditz with the expected output", async () => 
     response.setHeader("content-type", "application/json");
     const value = request.url === "/wakes?worker=co1" ? [{ id: 7, status: "open" }]
       : request.url === "/wakes/7/stop" ? { id: 7, status: "stopped" }
-      : request.url === "/wakes/needed" ? []
+      : request.url === "/wakes/needed" ? [{ worker: "co1", why: "ready task", since: "now", last_wake: { status: "sent", created_at: "2026-12-23 19:00:00" } }]
       : request.url === "/me/summary" ? { text: "1 need you", items: [{ thread: "T8", kind: "report", text: "ready for review" }] }
-      : request.url === "/queue?worker=co1" ? { mode: "1", queues: [{ worker: "co1", tasks: [] }] }
+      : request.url === "/queue?worker=co1" ? { mode: "1", queues: [{ worker: "co1", now: [{ number: "T7", title: "Current task", status: "working" }], tasks: [{ number: "T8", state: "ready", priority: 2, title: "Next task", reason: "" }, { number: "T9", state: "blocked", priority: 3, title: "Later task", reason: "after T8 (open)" }] }] }
       : request.url === "/prompts/next-code" ? { code: "P123" }
       : request.url === "/prompts" ? { uuid: "prompt-1" }
       : request.url === "/threads" ? { number: "T20" }
-      : request.url?.endsWith("/resend") ? { id: 8, worker: "co1", status: "open" }
+      : request.url?.endsWith("/resend") ? { id: 8, status: "open" }
       : { id: 1, worker: "co1", status: "open", reason: "requested" };
     response.end(JSON.stringify(value));
   });
@@ -69,6 +69,7 @@ test("planner queue commands call coditz with the expected output", async () => 
     await run(["needs"]);
     await run(["summary"]);
     await run(["queue", "--worker", "co1"]);
+    await run(["queue", "--worker", "co1", "--json"]);
     await run(["place", "T8", "--end"]);
     await run(["place", "T8", "--end", "--worker", "co1", "--release"]);
     await run(["post", "--project", "p", "--title", "Task", "--worker", "co1", "--file", promptFile, "--after", "T2,T3", "--priority", "2", "--hold"]);
@@ -86,27 +87,33 @@ test("planner queue commands call coditz with the expected output", async () => 
   assert.deepEqual(seen.map(({ method, path }) => `${method} ${path}`), [
     "POST /workers/co1/wake", "POST /threads/8/resend", "POST /deliveries/9/resend", "GET /wakes?worker=co1",
     "POST /wakes/7/stop", "PATCH /workers/co1/wakes", "PATCH /threads/8/queue", "GET /wakes/needed",
-    "GET /me/summary", "GET /queue?worker=co1", "PATCH /threads/8/queue", "PATCH /threads/8/queue",
-    "GET /prompts/next-code", "POST /prompts", "POST /threads", "PATCH /threads/20/queue", "PATCH /prompts/prompt-1",
+    "GET /me/summary", "GET /queue?worker=co1", "GET /queue?worker=co1", "PATCH /threads/8/queue", "PATCH /threads/8/queue",
+    "GET /prompts/next-code", "POST /prompts", "POST /threads", "PATCH /prompts/prompt-1",
   ]);
   assert.deepEqual(seen[0]?.body, { note: "please continue" });
   assert.deepEqual(seen[5]?.body, { hold: true });
   assert.deepEqual(seen[6]?.body, { hold: false });
-  assert.deepEqual(seen[10]?.body, { before: null });
-  assert.deepEqual(seen[11]?.body, { before: null, worker: "co1", hold: false });
-  assert.deepEqual(seen[15]?.body, { after: ["T2", "T3"], priority: 2, hold: true });
+  assert.deepEqual(seen[11]?.body, { before: null });
+  assert.deepEqual(seen[12]?.body, { before: null, worker: "co1", hold: false });
+  assert.deepEqual(seen[15]?.body, {
+    project: "p", title: "Task", prompt: "P123", worker: "co1", after: ["T2", "T3"], priority: 2, hold: true,
+  });
   assert.ok(output.includes("1 co1 open: requested"));
-  assert.ok(output.includes("8 co1 open: resent T8"));
-  assert.ok(output.includes("8 co1 open: resent d9"));
+  assert.ok(output.includes("8 open: resent T8"));
+  assert.ok(output.includes("8 open: resent d9"));
   assert.ok(output.includes("co1: stopped"));
   assert.ok(output.includes("co1: held"));
   assert.ok(output.includes("T8: unheld"));
-  assert.ok(output.includes("No wakes needed."));
+  assert.ok(output.includes("co1: ready task (now; last sent at 2026-12-23 19:00:00)"));
   assert.ok(output.includes("1 need you"));
   assert.ok(output.includes("- T8 report: ready for review"));
+  assert.ok(output.includes("co1: T7 Current task (working)"));
+  assert.ok(output.includes("  T8 ready p2 Next task"));
+  assert.ok(output.includes("  T9 blocked p3 Later task — after T8 (open)"));
   assert.ok(output.some((line) => line.includes('"mode": "1"')));
   assert.ok(output.filter((line) => line === "T8: placed").length === 2);
   assert.ok(output.includes("P123 T20 -> co1: Task"));
+  assert.equal(seen.some((item) => item.method === "PATCH" && item.path === "/threads/20/queue"), false);
 });
 
 for (const [status, title] of [[404, "Missing route"], [409, "queue is off"]] as const) {

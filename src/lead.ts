@@ -20,7 +20,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function flags(args: string[]) {
   const out: Record<string, string> = {};
   const rest: string[] = [];
-  const booleanFlags = new Set(["end", "hold", "release", "warm"]);
+  const booleanFlags = new Set(["end", "hold", "json", "release", "warm"]);
   for (let i = 0; i < args.length; i++) {
     if (!args[i].startsWith("--")) { rest.push(args[i]); continue; }
     const key = args[i].slice(2);
@@ -102,7 +102,8 @@ export async function lead(args: string[], as?: { token: string; name: string })
     const isDelivery = /^d/i.test(target);
     const id = target.replace(/^(T|d)/i, "");
     const wake = await api<Json>("POST", isDelivery ? `/deliveries/${id}/resend` : `/threads/${id}/resend`);
-    console.log(`${wake.id ?? "wake"} ${wake.worker ?? ""} ${wake.status ?? "open"}: ${wake.reason ?? `resent ${target}`}`);
+    const who = [wake.id ?? "wake", wake.worker, wake.status ?? "open"].filter(Boolean).join(" ");
+    console.log(`${who}: ${wake.reason ?? `resent ${target}`}`);
     return;
   }
 
@@ -131,7 +132,11 @@ export async function lead(args: string[], as?: { token: string; name: string })
   if (cmd === "needs") {
     const needed = await api<Json[]>("GET", "/wakes/needed");
     if (!needed.length) console.log("No wakes needed.");
-    else for (const item of needed) console.log(`${item.worker}: ${item.why} (${item.since ?? "unknown"}; last ${item.last_wake ?? "never"})`);
+    else for (const item of needed) {
+      const lastWake = item.last_wake && typeof item.last_wake === "object" ? item.last_wake as Json : null;
+      const last = lastWake ? `${lastWake.status ?? "unknown"} at ${lastWake.created_at ?? "unknown"}` : "never";
+      console.log(`${item.worker}: ${item.why} (${item.since ?? "unknown"}; last ${last})`);
+    }
     return;
   }
 
@@ -150,7 +155,24 @@ export async function lead(args: string[], as?: { token: string; name: string })
     const { f, rest: args } = flags(rest);
     const worker = f.worker || args[0];
     const result = await api<Json>("GET", `/queue${worker ? `?worker=${encodeURIComponent(worker)}` : ""}`);
-    console.log(JSON.stringify(result, null, 2));
+    if (f.json) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    const queues = Array.isArray(result.queues) ? result.queues as Json[] : [];
+    for (const queue of queues) {
+      const active = Array.isArray(queue.now) ? queue.now as Json[] : [];
+      const tasks = Array.isArray(queue.tasks) ? queue.tasks as Json[] : [];
+      const name = queue.worker ?? "unassigned";
+      const doing = active.length
+        ? active.map((item) => `${item.number ?? "task"} ${item.title ?? ""} (${item.status ?? "in progress"})`).join("; ")
+        : "no task in hand";
+      console.log(`${name}: ${doing}`);
+      for (const task of tasks) {
+        const reason = task.reason ? ` — ${task.reason}` : "";
+        console.log(`  ${task.number ?? "task"} ${task.state ?? "unknown"} p${task.priority ?? "?"} ${task.title ?? ""}${reason}`);
+      }
+    }
     return;
   }
 
@@ -238,14 +260,15 @@ export async function lead(args: string[], as?: { token: string; name: string })
       sh("pnpm install --silent --config.strict-dep-builds=false", dir);
       warm = `\n\n**Warm start:** worktree ready at \`${dir}\` on branch \`${branch}\` (deps installed). Skip worktree creation; start coding.`;
     }
-    const t = await api<Json>("POST", "/threads", { project: f.project, title: f.title, prompt: code, worker: f.worker });
-    if (after || priority !== undefined || f.hold) {
-      const queue: Record<string, unknown> = {};
-      if (after) queue.after = after;
-      if (priority !== undefined) queue.priority = priority;
-      if (f.hold) queue.hold = true;
-      await api("PATCH", `/threads/${String(t.number).replace(/^T/i, "")}/queue`, queue);
-    }
+    const t = await api<Json>("POST", "/threads", {
+      project: f.project,
+      title: f.title,
+      prompt: code,
+      worker: f.worker,
+      ...(after ? { after } : {}),
+      ...(priority === undefined ? {} : { priority }),
+      ...(f.hold ? { hold: true } : {}),
+    });
     const body = readFileSync(f.file, "utf8").replaceAll("{T}", String(t.number).slice(1)).replaceAll("{CODE}", code) + warm;
     await api("PATCH", `/prompts/${prompt.uuid}`, { body, status: "sent" });
     console.log(`${code} ${t.number} -> ${f.worker}: ${f.title}`);
