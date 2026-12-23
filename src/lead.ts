@@ -50,12 +50,24 @@ export const LEAD_HELP = `Lead (sundar / zley) - one command per chore:
   dootz lead close|rework|cancel <T#> [note]     lead actions (worker is told)
   dootz lead raw <sundar|zley|coditz> <text|--file f>   append to the raw log`;
 
-export async function lead(args: string[]) {
+/** Commands a planner / junior planner may run under its own name: dootz <me> <cmd>. */
+export const PLANNER_COMMANDS = ["board", "post", "say", "thread", "close", "rework", "reopen", "unassign", "cancel"];
+
+/**
+ * Lead commands. With `as` they run with that planner's own token, so coditz records the planner as the author and
+ * applies its role limits (a junior planner cannot cancel or manage workers, projects, tokens …).
+ */
+export async function lead(args: string[], as?: { token: string; name: string }) {
   const cfg = loadConfig();
   const [cmd, ...rest] = args;
-  if (cmd === "token") { cfg.lead_token = rest[0]; saveConfig(cfg); console.log("lead token saved"); return; }
-  if (!cfg.lead_token) throw new Error("No lead token. Run: dootz lead token <token>");
-  const api = <T = Json>(method: string, path: string, body?: unknown) => call<T>(cfg.url, cfg.lead_token!, method, path, body);
+  if (!as && cmd === "token") { cfg.lead_token = rest[0]; saveConfig(cfg); console.log("lead token saved"); return; }
+  if (as && !PLANNER_COMMANDS.includes(cmd)) {
+    throw new Error(`'${cmd}' is for sundar/zley only. Planners can: ${PLANNER_COMMANDS.join(", ")}`);
+  }
+  const token = as?.token ?? cfg.lead_token;
+  if (!token) throw new Error("No lead token. Run: dootz lead token <token>");
+  const sender = as?.name ?? "lead";
+  const api = <T = Json>(method: string, path: string, body?: unknown) => call<T>(cfg.url, token, method, path, body);
   const board = () => api<{ workers: Worker[]; open: Json[] }>("GET", "/board");
 
   if (cmd === "board" || !cmd) {
@@ -106,7 +118,7 @@ export async function lead(args: string[]) {
   if (cmd === "say") {
     const { f, rest: r } = flags(rest);
     const [worker, ...words] = r;
-    await api("POST", "/deliveries", { worker, body: `[coditz] from lead: ${textOf(f, words)}` });
+    await api("POST", "/deliveries", { worker, body: `[coditz] from ${sender}: ${textOf(f, words)}` });
     console.log(`queued for ${worker}`);
     return;
   }

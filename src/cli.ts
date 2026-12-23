@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { call, type Json } from "./coditz.ts";
 import { findChatByCode } from "./codex.ts";
 import { loadConfig, saveConfig, setPaused, isPaused } from "./config.ts";
-import { lead, LEAD_HELP } from "./lead.ts";
+import { LEAD_HELP, lead, PLANNER_COMMANDS } from "./lead.ts";
 import { relay } from "./relay.ts";
 
 const HELP = `dootz - coditz messenger (Codex workers)
@@ -28,6 +28,7 @@ Worker (run inside your own Codex chat):
   dootz <worker> answer <T#> <text>   (supervisor)
   dootz <worker> note <T#> <text>
   dootz <worker> raw <speaker> <text>  (planners: record the owner's exact words)
+  dootz <planner> board | post --project p --title t --worker w --file f | say <w> <text> | thread <T#> | close|rework <T#> [note]
 `;
 
 const KINDS: Record<string, string> = { ack: "ack", progress: "progress", ask: "question", report: "report", answer: "answer", note: "note" };
@@ -116,6 +117,8 @@ async function main(argv: string[]) {
     return;
   }
   if (action === "next") { printThread(await call<Json>(cfg.url, token, "GET", "/me/next")); return; }
+  // Planners (cos, tlabs, tcon …) run the team under their own name: board, post, say, thread, close, rework …
+  if (PLANNER_COMMANDS.includes(action ?? "")) { await lead([action as string, ...args], { token, name: worker }); return; }
   // Planner only (coditz checks the role): record the owner's exact words, e.g. dootz cos raw sundar "<text>".
   if (action === "raw") {
     const [speaker, ...words] = args;
