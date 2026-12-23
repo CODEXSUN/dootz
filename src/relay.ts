@@ -18,6 +18,52 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
   if (!cfg.relay_token) throw new Error("No relay token. Run: dootz relay-token <token>");
   const token = cfg.relay_token;
   const wakes = loadWakes();
+  let queueMode: "0" | "watch" | "1" = "0";
+  let lastHealth = 0;
+  let lastChatReport = 0;
+  let appServer: "up" | "down" | "off" = "off";
+
+  async function health() {
+    const h = await call<{ queue?: string }>(cfg.url, token, "GET", "/health");
+    queueMode = h.queue === "1" ? "1" : h.queue === "watch" ? "watch" : "0";
+    lastHealth = Date.now();
+  }
+
+  async function reportChats() {
+    const b = await call<{ workers: BoardWorker[] }>(cfg.url, cfg.lead_token ?? token, "GET", "/board");
+    const chats = b.workers.filter((w) => w.chat_id).map((w) => {
+      const state = chatState(w.chat_id!);
+      const owner = chatOwner(w.chat_id!);
+      return { worker: w.name, state: state.state, quiet_sec: state.quietSec, open_in: owner === "held" ? "window" : owner === "free" ? "none" : "unknown" };
+    });
+    await call(cfg.url, token, "POST", "/relay/chats", { app_server: isPaused() ? "off" : appServer, chats });
+    lastChatReport = Date.now();
+  }
+
+  async function queueLoop(): Promise<boolean> {
+    if (Date.now() - lastHealth >= 30_000) await health();
+    if (Date.now() - lastChatReport >= 30_000) await reportChats().catch((e) => log(`chat state report failed: ${(e as Error).message}`));
+    if (queueMode !== "1") return false;
+    let wakes: { id: number; worker: string; tool: string; chat_id: string; cwd: string; line: string }[];
+    try {
+      const r = await call<{ wakes: typeof wakes }>(cfg.url, token, "GET", `/wakes/next?wait=${opts.once ? 0 : 25}`);
+      wakes = r.wakes;
+    } catch (e) { log(`queue wake poll failed: ${(e as Error).message}`); if (!opts.once) await sleep(5_000); return true; }
+    for (const w of wakes) {
+      try {
+        const state = chatState(w.chat_id);
+        const owner = chatOwner(w.chat_id);
+        if (state.state === "running") await call(cfg.url, token, "POST", `/wakes/${w.id}`, { status: "busy", detail: "chat is busy" });
+        else if (state.state === "unknown" || owner === "unknown") await call(cfg.url, token, "POST", `/wakes/${w.id}`, { status: "failed", detail: state.state === "unknown" ? "chat state unknown" : "chat owner unknown" });
+        else { await deliverCodex(w.chat_id, w.line, w.cwd); await call(cfg.url, token, "POST", `/wakes/${w.id}`, { status: "sent", detail: owner === "held" ? "window" : "sent" }); }
+      } catch (e) {
+        const detail = (e as Error).message;
+        await call(cfg.url, token, "POST", `/wakes/${w.id}`, { status: /app-server.*not reachable/i.test(detail) ? "server_down" : "failed", detail }).catch(() => {});
+      }
+    }
+    if (!wakes.length && !opts.once) await sleep(5_000);
+    return true;
+  }
 
   /** The only door into a chat. Returns true when a wake was sent (or would be, in a dry run). */
   async function wake(kind: "message" | "continue", worker: string, chatId: string, cwd: string, newest: number, line: string): Promise<boolean> {
@@ -50,6 +96,10 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
 
   try {
     for (;;) {
+      if (Date.now() - lastHealth >= 30_000) {
+        try { await health(); } catch (e) { log(`health check failed: ${(e as Error).message}`); }
+      }
+      if (await queueLoop()) { if (opts.once) return; continue; }
       if (isPaused()) {
         if (opts.once) { log("paused"); return; }
         await sleep(2_000);
