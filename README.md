@@ -42,6 +42,8 @@ coditz queues a delivery when:
 - a thread is closed, reworked, cancelled or unassigned
 - a lead sends a nudge (`POST /deliveries`)
 
+Codex frees a chat about 2 s after a turn ends; it cannot be freed during a turn (measured 24 Dec, T108).
+
 ## Worker commands (inside the worker's own chat)
 
 ```
@@ -70,6 +72,22 @@ dootz zley queue [--worker co1] [--json]
 dootz zley place T5 --before T8      # --end, --worker co1, or --release
 dootz zley post --project p --title t --worker co1 --file prompt.md --after T2,T3 --priority 2 --hold
 ```
+
+## Write an idea
+
+Planner and owner tokens can read and write ideas from the CLI. The owner makes review decisions in the browser; the CLI can request review but has no go or reject command.
+
+```powershell
+dootz zley idea list --mine --status plan
+dootz zley idea new "Improve onboarding" --file idea.md --summary "Short overview" --category product --tags onboarding,ux
+dootz zley idea show 42 --comments --out idea.md
+dootz zley idea edit 42 --file idea.md --title "Improve onboarding flow" --tags onboarding,ux
+dootz zley idea review 42
+dootz zley idea comment 42 "I can help prototype this."
+dootz zley idea comment 42 "Here is a detail." --reply 7
+```
+
+`show --out` refuses to replace an existing file unless you pass `--force`. It records the idea version in `~/.dootz/idea-versions.json`; `edit` stops if that version changed after you opened it. Idea text is read as UTF-8, including a BOM, and line endings are normalized to LF.
 
 ## Env
 
