@@ -10,7 +10,7 @@ import { relay } from "./relay.ts";
 import { idea as ideaCommand } from "./idea.ts";
 import { parseWatchOptions, watchPlanner } from "./watch.ts";
 import { chatAskCommand } from "./chat-asks.ts";
-import { decisionAnswerNotice } from "./signals.ts";
+import { decideHelp, decisionAnswerNotice } from "./signals.ts";
 
 const HELP = `dootz - coditz messenger (Codex workers)
 
@@ -41,7 +41,8 @@ Worker (run inside your own Codex chat):
                            A proposal changes nothing until the owner accepts it.
   dootz <planner> cannot A# <reason> | say-chat <project> [--lane <name>] <text>
   dootz <planner> ready <repo> <commit> "<note>" [--project p]
-  dootz <planner> decide "<question>" [--recap "..."] [--options "Yes|Later"] [--lane name] [--project p]
+  dootz <planner> decide "<question>" [--recap "..."] [--options "Yes|Later"] [--lane name] [--project p] [--category c]
+  dootz <planner> answer-for S12 "<answer>" --reason "..."
   dootz <planner> signals [--all]
   dootz <planner> merged S# ["note"] | rejected S# "<reason>" | withdraw S#
                            Only sundar answers decisions on the page.
@@ -131,6 +132,7 @@ async function main(argv: string[]) {
   // worker commands: dootz <worker> <action> ...
   const worker = cmd;
   const [action, ...args] = rest;
+  if (action === "decide" && args.includes("--help")) { console.log(decideHelp); return; }
   if (action === "answer" && /^S\d+$/i.test(args[0] ?? "")) throw new Error(decisionAnswerNotice);
   const token = getWorkerKey(worker);
   if (!token) throw new Error(`No token for '${worker}'. Join first: dootz join ${worker} <CODE>`);

@@ -78,6 +78,24 @@ test("decision cards validate options before sending", async () => {
   assert.deepEqual(calls[1], { kind: "decision", text: "Ship?", lane: "api" });
 });
 
+test("delegation commands send kinds and reasons and explain short questions", async () => {
+  const calls: unknown[] = [], lines: string[] = [];
+  const api = async <T,>(_method: string, _path: string, body?: unknown): Promise<T> => {
+    calls.push([_method, _path, body]); return { id: 4 } as T;
+  };
+  const run = (args: string[]) => signalCommand(args, api, line => lines.push(line));
+  await run(["decide", "x".repeat(141), "--category", "technical", "--lane", "general", "--project", "p"]);
+  assert.match(lines[0]!, /Warning/);
+  assert.deepEqual(calls[0], ["POST", "/signals", { kind: "decision", text: "x".repeat(141), project: "p", lane: "general", category: "technical" }]);
+  await run(["decide", "--help"]);
+  assert.match(lines.at(-1)!, /simple English/);
+  await run(["answer-for", "S4", "Yes", "--reason", "This follows the approved design."]);
+  assert.deepEqual(calls[1], ["POST", "/signals/4/close", { state: "answered", answer: "Yes", reason: "This follows the approved design." }]);
+  await assert.rejects(run(["answer-for", "S4", "Yes", "--reason", "short"]), /usage/);
+  await assert.rejects(run(["decide", "Why?", "--category", "unknown"]), /category/);
+  assert.equal(calls.length, 2);
+});
+
 test("CLI handles old servers and cannot answer decisions; watch prints answers", async () => {
   const home = mkdtempSync(join(tmpdir(), "dootz-signals-cli-"));
   let requests = 0;
