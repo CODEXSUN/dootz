@@ -4,7 +4,7 @@ import { relative, resolve, sep } from "node:path";
 import type { Json } from "./coditz.ts";
 
 type Api = <T = Json>(method: string, path: string, body?: unknown) => Promise<T>;
-type Signal = { id: number; number?: string; kind: string; state: string; text: string; repo?: string | null; commit_sha?: string | null };
+type Signal = { id: number; number?: string; kind: string; state: string; text: string; repo?: string | null; commit_sha?: string | null; answer?: string | null };
 export const SIGNAL_COMMANDS = ["ready", "decide", "signals", "merged", "rejected", "withdraw"];
 export const decisionAnswerNotice = "Only sundar can answer a decision, on the Coditz page. No answer means no.";
 
@@ -73,7 +73,7 @@ export async function signalCommand(args: string[], api: Api, print: (line: stri
     if (words.length || project) throw new Error("usage: signals [--all]");
     const rows = await signalApi<Signal[]>(api, "GET", `/signals?state=${all ? "all" : "open"}`);
     if (!rows.length) print("No signals.");
-    for (const row of [...rows].sort((a, b) => a.id - b.id)) print(`${row.number ?? `S${row.id}`} [${row.state}] ${row.kind}${row.repo ? ` ${row.repo} ${row.commit_sha ?? ""}` : ""} ${row.text}`);
+    for (const row of [...rows].sort((a, b) => a.id - b.id)) print(`${row.number ?? `S${row.id}`} [${row.state}] ${row.kind}${row.repo ? ` ${row.repo} ${row.commit_sha ?? ""}` : ""} ${row.text}${row.answer ? ` -> ${row.answer}` : ""}`);
   } else if (["merged", "rejected", "withdraw"].includes(command ?? "")) {
     if (project || all) throw new Error("This command does not accept options.");
     const id = idOf(words[0]);

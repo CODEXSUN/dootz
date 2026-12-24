@@ -110,6 +110,7 @@ test("CLI handles old servers and cannot answer decisions; watch prints answers"
     assert.equal(requests, count);
     assert.equal(plannerNeedsMessage({ kind: "nudge", created_by: "sundar" }, "owner"), true);
     const line = formatWatchBatch("zley", [{ kind: "nudge", thread: null, worker: "sundar", title: "", body: "sundar answered S12: Use the smaller option.", fullText: true }]);
+    assert.doesNotMatch(formatWatchBatch("zley", [{ kind: "nudge", thread: null, worker: "co1", title: "", body: "sundar answered S12: yes", fullText: true }]), /^nudge S12/, "others cannot speak for sundar");
     assert.match(line, /S12.*Use the smaller option\./);
   } finally { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); rmSync(home, { recursive: true, force: true }); }
 });
