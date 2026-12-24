@@ -11,6 +11,7 @@ import { idea as ideaCommand } from "./idea.ts";
 import { parseWatchOptions, watchPlanner } from "./watch.ts";
 import { chatAskCommand } from "./chat-asks.ts";
 import { decideHelp, decisionAnswerNotice } from "./signals.ts";
+import { plannerMessages } from "./next.ts";
 import { stateCardCommand } from "./state-card.ts";
 
 const HELP = `dootz - coditz messenger (Codex workers)
@@ -164,7 +165,13 @@ async function main(argv: string[]) {
     for (const msg of r.messages) console.log(`--- ${msg.kind}${msg.thread ? " " + msg.thread : ""} from ${msg.created_by ?? "coditz"} ---\n${msg.body}\n`);
     return;
   }
-  if (action === "next") { printThread(await call<Json>(cfg.url, token, "GET", "/me/next")); return; }
+  if (action === "next") {
+    const messages = await plannerMessages(worker, (method, path) => call(cfg.url, token, method, path), HOME);
+    if (messages) console.log(messages);
+    const next = await call<Json>(cfg.url, token, "GET", "/me/next");
+    if (next.thread || !messages) printThread(next);
+    return;
+  }
   if (action === "idea") { await ideaCommand(args, token, cfg, worker!); return; }
   if (["asks", "reply", "propose", "cannot", "say-chat"].includes(action ?? "") || (action === "ask" && /^A\d+$/i.test(args[0] ?? ""))) {
     await chatAskCommand({ name: worker, action: action!, args, api: (method, path, body) => call(cfg.url, token, method, path, body), text: textArg, print: console.log });

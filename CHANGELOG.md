@@ -1,6 +1,7 @@
 # Changelog: dootz
 
 ## Next
+- `dootz <planner> next` also shows the waiting messages, and keeps the full text in ~/.dootz/inbox/<name>-last.md. Before, a woken planner saw "Nothing is ready" and slept again.
 - `dootz <me> idea list|show|new|edit|review|comment`: write ideas from Markdown files. Never overwrites a change of somebody else.
 
 ## 1.0.3 (23 Dec 2026)
