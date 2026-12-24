@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { call, type Json } from "./coditz.ts";
 import { deliverCodex, ensureAppServer, findChatByText } from "./codex.ts";
 import { getLeadKey, loadConfig, saveLeadKey } from "./config.ts";
+import { SIGNAL_COMMANDS, decisionAnswerNotice, signalCommand } from "./signals.ts";
 
 // project code -> repo folder, worktree folder, checks. Extend as repos are added.
 const REPOS: Record<string, { root: string; wt: string; checks: string[] }> = {
@@ -59,6 +60,7 @@ export const LEAD_HELP = `Lead (sundar / zley) - one command per chore:
 export const PLANNER_COMMANDS = [
   "board", "post", "say", "thread", "close", "rework", "reopen", "unassign", "cancel",
   "wake", "resend", "stop", "hold", "unhold", "needs", "summary", "queue", "place",
+  ...SIGNAL_COMMANDS,
 ];
 
 /**
@@ -68,6 +70,7 @@ export const PLANNER_COMMANDS = [
 export async function lead(args: string[], as?: { token: string; name: string }) {
   const cfg = loadConfig();
   const [cmd, ...rest] = args;
+  if (cmd === "answer" && /^S\d+$/i.test(rest[0] ?? "")) throw new Error(decisionAnswerNotice);
   if (!as && cmd === "token") { if (!rest[0]) throw new Error("token missing"); saveLeadKey(rest[0]); console.log("lead token saved"); return; }
   if (as && !PLANNER_COMMANDS.includes(cmd)) {
     throw new Error(`'${cmd}' is for sundar/zley only. Planners can: ${PLANNER_COMMANDS.join(", ")}`);
@@ -76,6 +79,7 @@ export async function lead(args: string[], as?: { token: string; name: string })
   if (!token) throw new Error("No lead token. Run: dootz lead token <token>");
   const sender = as?.name ?? "lead";
   const api = <T = Json>(method: string, path: string, body?: unknown) => call<T>(cfg.url, token, method, path, body);
+  if (SIGNAL_COMMANDS.includes(cmd)) { await signalCommand(args, api, console.log); return; }
   const board = () => api<{ workers: Worker[]; open: Json[] }>("GET", "/board");
 
   if (cmd === "board" || !cmd) {

@@ -84,6 +84,8 @@ function printBody(item: WatchItem, planner: string) {
 }
 export function formatWatchBatch(planner: string, items: WatchItem[]) {
   const lines = items.map((item) => {
+    const decision = item.kind.toLowerCase() === "nudge" && item.body.match(/^sundar answered (S\d+):\s*([\s\S]*)/i);
+    if (decision) return `nudge ${decision[1]} — sundar answered: ${safeText(decision[2])}`;
     const line = `${item.kind} ${item.thread ?? "—"} worker=${safeText(item.worker) || "—"} title=${safeText(item.title) || "(no title)"}`;
     const detail = item.fullText ? printBody(item, planner) : item.body ? ` — ${safeText(item.body).slice(0, 180)}` : "";
     return `${line}${detail}`;

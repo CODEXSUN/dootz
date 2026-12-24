@@ -77,6 +77,20 @@ dootz zley place T5 --before T8      # --end, --worker co1, or --release
 dootz zley post --project p --title t --worker co1 --file prompt.md --after T2,T3 --priority 2 --hold
 ```
 
+## Live page signals
+
+```powershell
+dootz zley ready packages/ui abc1234 "Ready for review" --project coditz
+dootz zley decide "Which option should we use?" --project coditz
+dootz zley signals
+dootz zley signals --all
+dootz zley merged S12 "Merged"
+dootz zley rejected S12 "Needs another check"
+dootz zley withdraw S12
+```
+
+`ready` checks the commit in the named repository below `C:\workspace` and sends its full hash. Use `.` for the workspace repository. Decisions wait for sundar to answer on the Coditz page. No answer means no. An answer wakes the planner through a nudge, which watch prints with the signal number and answer. Only the author can withdraw a signal.
+
 ## Planner watch
 
 ```powershell
