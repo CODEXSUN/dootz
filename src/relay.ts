@@ -154,7 +154,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
           try { roles = new Map((await board()).workers.map((worker) => [worker.name, String(worker.role ?? "")])); }
           catch { /* Preserve the existing worker wake behavior if planner roles cannot be read. */ }
         }
-        const plannerNames = new Set([...roles].filter(([, role]) => role === "owner" || role === "planner").map(([name]) => name));
+        const plannerNames = new Set([...roles].filter(([, role]) => ["owner", "planner", "junior_planner"].includes(role)).map(([name]) => name));
         const creators = new Map<number, string>();
         if (plannerNames.size && getLeadKey()) {
           try {

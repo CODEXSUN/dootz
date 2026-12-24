@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Json } from "./coditz.ts";
+import { NotReachable, type Json } from "./coditz.ts";
 
 export type PendingDelivery = {
   id: number;
@@ -10,9 +10,11 @@ export type PendingDelivery = {
   kind: string;
   body: string;
   created_by?: string;
+  sender_role?: string | null;
 };
 type ThreadInfo = { number?: string; title?: string; worker?: string | null; created_by?: string; status?: string };
 type BoardWorker = { name: string; role?: string; thread?: ThreadInfo | null };
+type Board = { workers: BoardWorker[]; open?: ThreadInfo[] };
 type HealthWorker = { name: string; state: string; thread?: { number?: string; title?: string; status?: string } | null };
 type WatchApi = <T = Json>(method: string, path: string, body?: unknown) => Promise<T>;
 
@@ -118,9 +120,7 @@ export async function watchPlanner(options: {
     return true;
   };
 
-  const inspectStuck = async () => {
-    const board = await options.api<{ workers: BoardWorker[] }>("GET", "/board");
-    const health = await options.api<HealthWorker[]>("GET", "/worker-health");
+  const inspectStuck = (board: Board, health: HealthWorker[]) => {
     const workers = new Map(board.workers.map((worker) => [worker.name, worker]));
     const active = new Set<string>();
     const current = new Map<string, WatchItem>();
@@ -139,52 +139,41 @@ export async function watchPlanner(options: {
     return added;
   };
 
+  let away = false;
+  const log = (message: string) => process.stderr.write(`${message}\n`);
+  const retryable = (error: unknown) => error instanceof NotReachable || /^coditz 5\d\d\b/.test(String(error instanceof Error ? error.message : error));
+  const fatal = (error: unknown): never => { throw new Error(`Planner watch failed. ${error instanceof Error ? error.message : String(error)}`); };
+
   while (now() < expiresAt) {
     if (batch.size && collectUntil !== null && now() >= collectUntil) break;
     const until = Math.min(expiresAt, collectUntil ?? Number.POSITIVE_INFINITY);
     const waitSec = Math.max(0, Math.min(25, (until - now()) / 1_000));
-    let pending: PendingDelivery[] = [];
-    try { pending = await options.api<PendingDelivery[]>("GET", `/deliveries/pending?wait=${waitSec}`); }
-    catch {
-      if (now() < expiresAt && (!batch.size || now() < (collectUntil ?? expiresAt))) await sleep(Math.min(3_000, Math.max(1, expiresAt - now())));
-      if (batch.size && collectUntil !== null && now() >= collectUntil) break;
+    let pending: PendingDelivery[], board: Board, health: HealthWorker[];
+    try {
+      const inbox = await options.api<{ messages: PendingDelivery[] }>("GET", `/me/inbox?peek=1&wait=${Math.floor(waitSec)}`);
+      pending = inbox.messages;
+      [board, health] = await Promise.all([options.api<Board>("GET", "/board"), options.api<HealthWorker[]>("GET", "/worker-health")]);
+      if (away) { log("Coditz is back; planner watch resumed."); away = false; }
+    } catch (error) {
+      if (!retryable(error)) fatal(error);
+      if (!away) { log("Coditz is unavailable; planner watch will retry."); away = true; }
+      await sleep(Math.min(3_000, Math.max(1, expiresAt - now())));
       continue;
     }
-
-    const own = pending.filter((message) => message.worker === options.planner);
-    let senderById = new Map<number, string>();
-    let roleByName = new Map<string, string>();
-    try {
-      if (own.some((message) => message.kind.toLowerCase() === "nudge")) {
-        const [deliveries, board] = await Promise.all([
-          options.api<Array<{ id: number; created_by?: string }>>("GET", "/deliveries?status=pending"),
-          options.api<{ workers: BoardWorker[] }>("GET", "/board"),
-        ]);
-        senderById = new Map(deliveries.map((item) => [Number(item.id), String(item.created_by ?? "")]));
-        roleByName = new Map(board.workers.map((worker) => [worker.name.toLowerCase(), String(worker.role ?? "").toLowerCase()]));
-      }
-    } catch { /* Unknown sender details fail open so a senior message cannot be hidden. */ }
-    const eligible = own.map((message) => {
-      const createdBy = message.created_by ?? senderById.get(message.id) ?? "";
-      return { ...message, created_by: createdBy };
-    }).filter((message) => plannerNeedsMessage(message, roleByName.get(String(message.created_by ?? "").toLowerCase())))
+    const eligible = pending.filter((message) => plannerNeedsMessage(message, message.sender_role ?? undefined))
       .filter((message) => !batch.has(`delivery:${message.id}`));
 
     let added = false;
     if (eligible.length) {
-      const details = new Map<number, ThreadInfo>();
-      const threadIds = [...new Set(eligible.map((message) => Number(message.thread_id ?? String(message.thread ?? "").replace(/^T/i, ""))).filter((id) => Number.isInteger(id) && id > 0))];
-      await Promise.all(threadIds.map(async (id) => {
-        try { details.set(id, await options.api<ThreadInfo>("GET", `/threads/${id}`)); } catch { /* Keep the delivery summary if thread details are unavailable. */ }
-      }));
+      const details = new Map([...board.workers.flatMap((worker) => worker.thread ? [worker.thread] : []), ...(board.open ?? [])].map((thread) => [thread.number, thread]));
       for (const message of eligible) {
         const id = Number(message.thread_id ?? String(message.thread ?? "").replace(/^T/i, ""));
-        const thread = details.get(id);
+        const thread = details.get(message.thread ?? `T${id}`);
         const isReportOrQuestion = ["report", "question"].includes(message.kind.toLowerCase());
         added = addItem(`delivery:${message.id}`, {
           kind: message.kind,
           thread: message.thread ?? (id > 0 ? `T${id}` : null),
-          worker: thread?.worker ?? message.created_by ?? message.worker,
+          worker: thread?.worker ?? message.created_by ?? message.worker ?? "",
           title: thread?.title ?? (id > 0 ? `T${id}` : safeText(message.body).slice(0, 100)),
           body: message.body,
           fullText: isReportOrQuestion,
@@ -193,9 +182,9 @@ export async function watchPlanner(options: {
       }
     }
 
-    try { added = await inspectStuck() || added; } catch { /* Health may be unavailable while Coditz is restarting. */ }
+    added = inspectStuck(board!, health!) || added;
     if (batch.size && collectUntil !== null && now() >= collectUntil) break;
-    if (pending.length && !added) await sleep(Math.min(batch.size ? 1_000 : 25_000, Math.max(1, expiresAt - now())));
+    if (pending.length && !added) await sleep(Math.min(3_000, Math.max(1, Math.min(expiresAt, collectUntil ?? expiresAt) - now())));
     else if (!pending.length && collectUntil !== null) await sleep(Math.min(100, Math.max(1, collectUntil - now())));
   }
 
@@ -205,6 +194,12 @@ export async function watchPlanner(options: {
   for (const item of items) if (item.stuckKey) seenStuck.add(item.stuckKey);
   if (items.some((item) => item.stuckKey)) saveSeen(options.statePath, options.planner, seenStuck);
   const ids = items.flatMap((item) => item.deliveryId === undefined ? [] : [item.deliveryId]);
-  await Promise.all(ids.map((id) => options.api("POST", `/deliveries/${id}/status`, { status: "confirmed", detail: "planner watch printed" }).catch(() => undefined)));
+  if (ids.length) {
+    try { await options.api("POST", "/me/inbox/confirm", { ids }); }
+    catch (error) {
+      if (!retryable(error)) fatal(error);
+      log("Coditz is unavailable. Printed messages may appear again when watch restarts.");
+    }
+  }
   return true;
 }

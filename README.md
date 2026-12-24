@@ -87,6 +87,8 @@ Watch waits up to eight hours by default. A report, question, queue block, relay
 
 Watch prints one summary line per item, then full report and question text up to 4,000 characters each. For a longer item, run `dootz zley thread T12` to read the rest. Delivery IDs are confirmed only after the batch is printed, so a stopped watch can be restarted without losing a batch. Stuck task notices are remembered in `~/.dootz/planner-watch.json`. Exit code 0 means the planner needs attention. Exit code 2 means the wait ended without work.
 
+Watch peeks at the caller's inbox and leaves quiet messages unread. Access errors end the command with exit code 1. Connection failures and server errors are retried. To run the real Coditz regression test from this folder, set `DOOTZ_CODETZ_E2E=1` and run `node --test test/planner-coditz.test.ts`. The test requires the sibling Coditz checkout and a MySQL account that can create and remove its own temporary `_dev` database.
+
 In queue mode 0 the relay applies the same planner message rules and sends one wake per collected batch. The wake runs `watch --collect 0` to print the pending work immediately. Queue mode 1 keeps its explicit wake rules; worker wakes are unchanged.
 
 ## Write an idea

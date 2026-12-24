@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { NotReachable } from "../src/coditz.ts";
 import { parseWatchOptions, plannerNeedsMessage, formatWatchBatch, watchPlanner, type PendingDelivery } from "../src/watch.ts";
 
 const message = (id: number, kind: string, body = `${kind} body`, threadId: number | null = 7, worker = "zley"): PendingDelivery => ({ id, worker, kind, body, thread_id: threadId, thread: threadId ? `T${threadId}` : null, created_by: "co1" });
@@ -18,17 +19,13 @@ function watchFixture(initial: PendingDelivery[], settings: { stuck?: boolean; o
   const calls: string[] = [];
   const api = async <T,>(method: string, path: string, body?: unknown): Promise<T> => {
     calls.push(`${method} ${path}`);
-    if (method === "GET" && path.startsWith("/deliveries/pending")) { time += 1_000; settings.onPending?.(time, pending); return pending as T; }
-    if (method === "GET" && path === "/deliveries?status=pending") return pending.map((item) => ({ id: item.id, created_by: item.created_by })) as T;
+    if (method === "GET" && path.startsWith("/me/inbox?peek=1")) { time += 1_000; settings.onPending?.(time, pending); return { messages: [...pending] } as T; }
     if (method === "GET" && path === "/board") return board as T;
     if (method === "GET" && path === "/worker-health") return (settings.stuck ? [{ ...health[0], state: "stuck" }] : health) as T;
-    if (method === "GET" && path.startsWith("/threads/")) return { number: "T7", title: "Planner watch task", worker: "co1" } as T;
-    if (method === "POST" && path.endsWith("/status")) {
+    if (method === "POST" && path === "/me/inbox/confirm") {
       events.push("confirm");
-      const id = Number(path.split("/")[2]);
-      const index = pending.findIndex((item) => item.id === id);
-      if (index >= 0) pending.splice(index, 1);
-      assert.deepEqual(body, { status: "confirmed", detail: "planner watch printed" });
+      const ids = (body as { ids: number[] }).ids;
+      for (const id of ids) { const index = pending.findIndex((item) => item.id === id); if (index >= 0) pending.splice(index, 1); }
       return {} as T;
     }
     throw new Error(`unexpected API call ${method} ${path}`);
@@ -83,7 +80,7 @@ test("watch collects a batch, prints report and question text, then confirms mes
     assert.match(fixture.output[0] ?? "", /report T7 worker=co1 title=Planner watch task\nfull report text/);
     assert.match(fixture.output[0] ?? "", /question T7 worker=co1 title=Planner watch task\nfull question text/);
     assert.deepEqual(fixture.events[0], "print");
-    assert.deepEqual(fixture.events.slice(1), ["confirm", "confirm"]);
+    assert.deepEqual(fixture.events.slice(1), ["confirm"]);
   } finally { rmSync(dirname(path), { recursive: true, force: true }); }
 });
 
@@ -148,13 +145,33 @@ test("watch retries after Coditz is away and continues with the pending message"
   const originalApi = fixture.options(join(temp, "planner-watch.json"), 0).api;
   let failed = false;
   const api = async <T,>(method: string, path: string, body?: unknown) => {
-    if (method === "GET" && path.startsWith("/deliveries/pending") && !failed) { failed = true; throw new Error("Coditz is restarting"); }
+    if (method === "GET" && path.startsWith("/me/inbox") && !failed) { failed = true; throw new NotReachable("Coditz is restarting"); }
     return originalApi<T>(method, path, body);
   };
   try {
     assert.equal(await watchPlanner({ ...fixture.options(join(temp, "planner-watch.json"), 0), api }), true);
     assert.match(fixture.output[0] ?? "", /server recovered/);
     assert.equal(fixture.time(), 4_000);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
+
+test("quiet inbox messages remain unread without spinning, and access errors fail immediately", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "dootz-watch-quiet-"));
+  try {
+    const fixture = watchFixture([message(30, "mention"), message(31, "progress")]);
+    assert.equal(await watchPlanner(fixture.options(join(temp, "state.json"), 0, 0.003)), false);
+    assert.equal(fixture.pending.length, 2);
+    assert.ok(fixture.calls.length < 20);
+    for (const status of [401, 403, 404]) {
+      await assert.rejects(watchPlanner({ ...fixture.options(join(temp, "state.json")), api: async () => { throw new Error(`coditz ${status}: denied`); } }), new RegExp(`Planner watch failed.*${status}`));
+    }
+    let failed = false;
+    const original = fixture.options(join(temp, "state.json")).api;
+    const api = async <T,>(method: string, path: string, body?: unknown) => {
+      if (!failed) { failed = true; throw new Error("coditz 503: unavailable"); }
+      return original<T>(method, path, body);
+    };
+    assert.equal(await watchPlanner({ ...fixture.options(join(temp, "state.json"), 0, 0.003), api }), false);
   } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
@@ -174,7 +191,7 @@ test("relay waits for a planner batch and sends only one wake while workers keep
     response.setHeader("content-type", "application/json");
     const path = request.url ?? "";
     const value = path === "/health" ? { queue: "0" }
-      : path === "/board" ? { workers: [{ name: "zley", role: "planner" }, { name: "co1", role: "worker" }] }
+      : path === "/board" ? { workers: [{ name: "zley", role: "junior_planner" }, { name: "co1", role: "worker" }] }
       : path.startsWith("/deliveries/pending") ? [
         { ...message(20, "progress", "quiet planner item"), tool: "codex", chat_id: "planner-chat", cwd: "" },
         { ...message(21, "question", "planner needs an answer"), tool: "codex", chat_id: "planner-chat", cwd: "" },
