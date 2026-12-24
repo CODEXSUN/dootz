@@ -43,6 +43,7 @@ export async function signalCommand(args: string[], api: Api, print: (line: stri
   const [command, ...input] = args;
   const words: string[] = [];
   let project: string | undefined;
+  let recap: string | undefined, options: string[] | undefined, lane: string | undefined;
   let all = false;
   for (let i = 0; i < input.length; i++) {
     const word = input[i]!;
@@ -50,6 +51,21 @@ export async function signalCommand(args: string[], api: Api, print: (line: stri
       const value = input[++i];
       if (project || !value || value.startsWith("--")) throw new Error("--project needs one project code.");
       project = value;
+    } else if (["--recap", "--options", "--lane"].includes(word) && command === "decide") {
+      const value = input[++i]?.trim();
+      if (!value || value.startsWith("--")) throw new Error(`${word} needs a value.`);
+      if (word === "--recap") {
+        if (recap !== undefined || value.length > 600) throw new Error("--recap must appear once and be at most 600 characters.");
+        recap = value;
+      } else if (word === "--lane") {
+        if (lane !== undefined) throw new Error("--lane must appear once.");
+        lane = value;
+      } else {
+        if (options !== undefined) throw new Error("--options must appear once.");
+        options = value.split("|").map(s => s.trim());
+        if (options.length > 3 || options.some(s => !s || s.length > 40) || new Set(options.map(s => s.toLowerCase())).size !== options.length)
+          throw new Error("--options needs 1 to 3 different choices of 1 to 40 characters, separated by |.");
+      }
     } else if (word === "--all" && command === "signals" && !all) all = true;
     else if (word.startsWith("--")) throw new Error(`Unknown option ${word}.`);
     else words.push(word);
@@ -66,8 +82,9 @@ export async function signalCommand(args: string[], api: Api, print: (line: stri
     print(`${result.number ?? `S${result.id}`} ready for merge.`);
   } else if (command === "decide") {
     const text = words.join(" ").trim();
-    if (!text) throw new Error('usage: decide "<question>" [--project p]');
-    const result = await signalApi<{ id: number; number?: string }>(api, "POST", "/signals", { kind: "decision", text, ...(project ? { project } : {}) });
+    if (!text || text.length > 1000) throw new Error('usage: decide "<question>" [--recap "..."] [--options "Yes|Later"] [--lane name] [--project p]');
+    const result = await signalApi<{ id: number; number?: string }>(api, "POST", "/signals", { kind: "decision", text, ...(project ? { project } : {}),
+      ...(recap ? { recap } : {}), ...(options ? { options } : {}), ...(lane ? { lane } : {}) });
     print(`${result.number ?? `S${result.id}`} waits for sundar. No answer means no.`);
   } else if (command === "signals") {
     if (words.length || project) throw new Error("usage: signals [--all]");

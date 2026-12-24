@@ -62,6 +62,22 @@ test("signal commands use the contract and validate before sending", async () =>
   assert.equal(calls.length, count);
 });
 
+test("decision cards validate options before sending", async () => {
+  const calls: unknown[] = [];
+  const api = async <T,>(_method: string, _path: string, body?: unknown): Promise<T> => {
+    calls.push(body); return { id: 3, number: "S3" } as T;
+  };
+  const run = (args: string[]) => signalCommand(args, api, () => {});
+  await run(["decide", "Ship?", "--recap", "Checks passed", "--options", "Yes, merge|Later", "--lane", "api", "--project", "coditz"]);
+  assert.deepEqual(calls, [{ kind: "decision", text: "Ship?", recap: "Checks passed", options: ["Yes, merge", "Later"], lane: "api", project: "coditz" }]);
+  for (const value of ["", "Yes|", "Yes|yes", "a|b|c|d", "x".repeat(41)])
+    await assert.rejects(run(["decide", "Ship?", "--options", value]), /options/);
+  await assert.rejects(run(["decide", "Ship?", "--recap", "x".repeat(601)]), /recap/);
+  assert.equal(calls.length, 1);
+  await run(["decide", "Ship?", "--lane", "api"]);
+  assert.deepEqual(calls[1], { kind: "decision", text: "Ship?", lane: "api" });
+});
+
 test("CLI handles old servers and cannot answer decisions; watch prints answers", async () => {
   const home = mkdtempSync(join(tmpdir(), "dootz-signals-cli-"));
   let requests = 0;

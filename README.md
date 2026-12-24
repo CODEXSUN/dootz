@@ -82,6 +82,7 @@ dootz zley post --project p --title t --worker co1 --file prompt.md --after T2,T
 ```powershell
 dootz zley ready packages/ui abc1234 "Ready for review" --project coditz
 dootz zley decide "Which option should we use?" --project coditz
+dootz zley decide "Ship this?" --recap "Checks passed" --options "Yes, merge|Later" --lane api --project coditz
 dootz zley signals
 dootz zley signals --all
 dootz zley merged S12 "Merged"
@@ -90,6 +91,8 @@ dootz zley withdraw S12
 ```
 
 `ready` checks the commit in the named repository below `C:\workspace` and sends its full hash. Use `.` for the workspace repository. Decisions wait for sundar to answer on the Coditz page. No answer means no. An answer wakes the planner through a nudge, which watch prints with the signal number and answer. Only the author can withdraw a signal.
+
+Decisions may include a recap of up to 600 characters and 1 to 3 distinct options of up to 40 characters each. Separate options with `|` inside quotes. Add a project if the lane name is ambiguous. The card appears in that lane and sundar may also answer with free text.
 
 ## Planner watch
 
