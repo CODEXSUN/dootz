@@ -155,6 +155,13 @@ test("last wakes survive a restart", () => {
   assert.equal(loadWakes().size, 0);
 });
 
+test("reminder and message wake never stand in the chat together", () => {
+  const now = Date.now(), stopped = { state: "idle" as const, quietSec: 90, lastAt: now - 90_000 };
+  assert.equal(claimReminder("co1:T1", "working", stopped, "held", new Map(), now, { at: now - 20_000, newest: 5 }), false, "a wake line still waits");
+  assert.equal(claimReminder("co1:T1", "working", stopped, "held", new Map(), now, { at: now - 600_000, newest: 5 }), true, "the chat worked after that wake");
+  assert.ok(whyNotWake({ kind: "message", newest: 6, chat: { ...stopped, quietSec: 120 }, owner: "held", last: { at: now, newest: 5 }, now: now + 30_000 }), "a message waits behind the reminder");
+});
+
 test("reminder once per open period; question closes it, answer and a later stop can remind again", () => {
   const now = Date.now(), stopped = { state: "idle" as const, quietSec: 60, lastAt: now - 60_000 };
   assert.equal(shouldRemind(stopped, now), true);

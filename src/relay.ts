@@ -104,9 +104,12 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
       if (!w.chat_id || !t || !["claimed", "working"].includes(String(t.status))) continue;
       const now = Date.now(), task = `${w.name}:${String(t.number)}`;
       const state = chatState(w.chat_id, now);
-      if (!claimReminder(task, String(t.status), state, chatOwner(w.chat_id), reminders, now)) continue;
+      if (!claimReminder(task, String(t.status), state, chatOwner(w.chat_id), reminders, now, wakes.get(w.name))) continue;
       // Record before delivery so even a relay restart or uncertain delivery cannot send a second reminder.
       saveReminders(reminders);
+      // Also counts as a wake: a message arriving now must not put a second line behind it.
+      wakes.set(w.name, { at: now, newest: wakes.get(w.name)?.newest ?? 0 });
+      saveWakes(wakes);
       try { log(`reminder -> ${w.name} (${String(t.number)}): ${await deliverCodex(w.chat_id, `[dootz] ${String(t.number)} is still open. Finish it and report, or ask your question in coditz.`, process.cwd())}`); }
       catch (error) { log(`reminder ${w.name} (${String(t.number)}) failed (${errorMessage(error)})`); }
     }

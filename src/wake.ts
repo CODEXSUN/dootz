@@ -26,7 +26,8 @@ export function whyNotWake(a: WakeAsk): string | null {
 export function shouldRemind(chat: ChatState, now: number): boolean {
   return chat.state === "idle" && chat.quietSec >= 60 && chat.lastAt > 0 && chat.lastAt <= now - 60_000;
 }
-export function claimReminder(task: string, status: string, chat: ChatState, owner: ChatOwner, seen: Map<string, Reminder>, now: number): boolean {
+export function claimReminder(task: string, status: string, chat: ChatState, owner: ChatOwner, seen: Map<string, Reminder>, now: number, last?: LastWake): boolean {
+  if (last && last.at >= chat.lastAt && now - last.at < WAKE_EVERY_MS) return false; // another line still waits in this chat
   if (!new Set(["claimed", "working"]).has(status) || owner === "unknown" || seen.has(task) || !shouldRemind(chat, now)) return false;
   seen.set(task, { at: now, lastAt: chat.lastAt });
   return true;
