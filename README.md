@@ -104,6 +104,15 @@ dootz zley say-chat project --lane "Lane name" "Reply"
 
 Use the message ID printed by `ask` for `--last`. If a newer question arrived, the answer is saved and the ask returns to waiting. `ask T12` continues to ask a task question. Chat text is printed as framed data.
 
+For an improve ask, read the idea and save its body to a new file, then edit the file and propose using the printed text version.
+
+```powershell
+dootz zley ask A12 --save idea.md
+dootz zley propose A12 --version 2 --note "Clarified onboarding" --file idea.md --title "New title"
+```
+
+`--save` never overwrites an existing file. `--title` and `--summary` are optional. A proposal changes nothing until the owner accepts it. If the idea changed, read it again before proposing.
+
 ## Write an idea
 
 Planner and owner tokens can read and write ideas from the CLI. The owner makes review decisions in the browser; the CLI can request review but has no go or reject command.

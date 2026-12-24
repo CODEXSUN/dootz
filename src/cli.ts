@@ -35,7 +35,9 @@ Worker (run inside your own Codex chat):
   dootz <worker> raw <speaker> <text>  (planners: record the owner's exact words)
   dootz <planner> idea list|show|new|edit|review|comment ...  write and manage ideas
   dootz <planner> watch [--collect 300] [--max-hours 8]  wait for planner work, then exit
-  dootz <planner> ask A# | asks | reply A# --last <id> <text|--file path>
+  dootz <planner> ask A# [--save path] | asks | reply A# --last <id> <text|--file path>
+  dootz <planner> propose A# --version <n> --note <text> --file <path> [--title <text>] [--summary <text>]
+                           A proposal changes nothing until the owner accepts it.
   dootz <planner> cannot A# <reason> | say-chat <project> [--lane <name>] <text>
   dootz <planner> board | post --project p --title t --worker w --file f | say <w> <text> | thread <T#> | close|rework <T#> [note]
   dootz <planner> wake <worker> | resend <T#|d#> | stop <worker> | hold|unhold <worker|T#>
@@ -149,7 +151,7 @@ async function main(argv: string[]) {
   }
   if (action === "next") { printThread(await call<Json>(cfg.url, token, "GET", "/me/next")); return; }
   if (action === "idea") { await ideaCommand(args, token, cfg, worker!); return; }
-  if (["asks", "reply", "cannot", "say-chat"].includes(action ?? "") || (action === "ask" && /^A\d+$/i.test(args[0] ?? ""))) {
+  if (["asks", "reply", "propose", "cannot", "say-chat"].includes(action ?? "") || (action === "ask" && /^A\d+$/i.test(args[0] ?? ""))) {
     await chatAskCommand({ name: worker, action: action!, args, api: (method, path, body) => call(cfg.url, token, method, path, body), text: textArg, print: console.log });
     return;
   }

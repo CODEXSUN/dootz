@@ -1,8 +1,10 @@
 import type { Json } from "./coditz.ts";
+import { readFileSync, writeFileSync } from "node:fs";
 
 type Api = <T = Json>(method: string, path: string, body?: unknown) => Promise<T>;
 type Context = {
   id: string; project: string; status: string; last_message_id: number; omitted: number;
+  type?: "chat" | "improve"; idea?: { title: string; summary: string; body: string; text_version: number } | null;
   lane: { name: string; goal: string; state_card: string; status: string };
   messages: Array<{ id: number; created_at?: string; author: string; body: string; kind: string }>;
   tasks: Array<{ number: string; title: string; status: string; worker: string | null }>;
@@ -28,7 +30,10 @@ export function formatChatAsk(name: string, context: Context) {
     ...context.messages.map(m => dataLine("message", { time: m.created_at ?? "unknown", author: m.author, text: m.body })),
     ...(context.omitted ? [dataLine("older messages left out", context.omitted)] : []),
     ...context.tasks.map(t => dataLine("task", t)), dataLine("question", context.question),
-    "--- Chat data ends ---", `Answer with: dootz ${name} reply ${id} --last ${context.last_message_id} "<answer>"`,
+    ...(context.type === "improve" && context.idea ? [dataLine("idea", context.idea)] : []),
+    "--- Chat data ends ---", context.type === "improve"
+      ? context.idea ? `Propose with: dootz ${name} propose ${id} --version ${context.idea.text_version} --note "<what changed>" --file <new-text.md>` : "Idea unavailable."
+      : `Answer with: dootz ${name} reply ${id} --last ${context.last_message_id} "<answer>"`,
   ].join("\n");
 }
 
@@ -38,7 +43,7 @@ export async function chatAskCommand(options: {
   const { name, action, args, api, text, print } = options;
   if (action === "ask") {
     const id = askId(args[0]);
-    if (args.length !== 1) throw new Error(`usage: dootz ${name} ask A12`);
+    if (args.length !== 1 && !(args.length === 3 && args[1] === "--save" && args[2])) throw new Error(`usage: dootz ${name} ask A12 [--save file]`);
     const context = await api<Context>("GET", `/chat/asks/${id}`);
     if (context.messages.some(message => !message.created_at)) {
       // Older Coditz context packs omit timestamps. The chat history includes them.
@@ -53,6 +58,10 @@ export async function chatAskCommand(options: {
         }
       } catch { /* The context remains usable if history is unavailable. */ }
     }
+    if (args[1] === "--save") {
+      if (context.type !== "improve" || !context.idea) throw new Error("This ask has no idea to save.");
+      writeFileSync(args[2], context.idea.body, { encoding: "utf8", flag: "wx" });
+    }
     print(formatChatAsk(name, context));
   } else if (action === "asks") {
     if (args.length) throw new Error(`usage: dootz ${name} asks`);
@@ -65,6 +74,28 @@ export async function chatAskCommand(options: {
     const reason = text(args.slice(1));
     await api("POST", `/chat/asks/${id}/fail`, { reason });
     print(`${id} marked failed.`);
+  } else if (action === "propose") {
+    const id = askId(args[0]);
+    const flags = new Map<string, string>();
+    for (let i = 1; i < args.length; i += 2) {
+      const key = args[i], value = args[i + 1];
+      if (!["--version", "--note", "--file", "--title", "--summary"].includes(key) || flags.has(key) || value === undefined)
+        throw new Error(`usage: dootz ${name} propose ${id} --version <n> --note <text> --file <path> [--title <text>] [--summary <text>]`);
+      flags.set(key, value);
+    }
+    const version = Number(flags.get("--version")), note = flags.get("--note"), file = flags.get("--file");
+    if (!/^[1-9]\d*$/.test(flags.get("--version") ?? "") || !Number.isSafeInteger(version) || !note?.trim() || !file)
+      throw new Error(`usage: dootz ${name} propose ${id} --version <n> --note <text> --file <path> [--title <text>] [--summary <text>]`);
+    const body = readFileSync(file, "utf8");
+    if (!body.length) throw new Error("Proposal body file is empty.");
+    try {
+      const result = await api<{ id: number }>("POST", `/chat/asks/${id}/proposal`, { body, note, text_version: version,
+        ...(flags.has("--title") ? { title: flags.get("--title") } : {}), ...(flags.has("--summary") ? { summary: flags.get("--summary") } : {}) });
+      print(`Proposal P${result.id} saved. The owner must accept it to change the idea.`);
+    } catch (error) {
+      if (error instanceof Error && /409.*idea changed/i.test(error.message)) throw new Error(`The idea changed. Read it again: dootz ${name} ask ${id}`);
+      throw error;
+    }
   } else if (action === "reply") {
     const id = askId(args[0]);
     const rest = args.slice(1);
@@ -72,7 +103,12 @@ export async function chatAskCommand(options: {
     const last = index < 0 || !/^[1-9]\d*$/.test(rest[index + 1] ?? "") ? NaN : Number(rest[index + 1]);
     if (!Number.isSafeInteger(last) || last < 1) throw new Error(`usage: dootz ${name} reply ${id} --last <message-id> <text | --file path>`);
     rest.splice(index, 2);
-    const result = await api<{ status: string }>("POST", `/chat/asks/${id}/answer`, { body: text(rest), last_message_id: last });
+    let result: { status: string };
+    try { result = await api("POST", `/chat/asks/${id}/answer`, { body: text(rest), last_message_id: last }); }
+    catch (error) {
+      if (error instanceof Error && /proposal/i.test(error.message)) throw new Error(`This is an improve ask. Read it with dootz ${name} ask ${id}, then use the propose command shown.`);
+      throw error;
+    }
     print(result.status === "waiting" ? `Your answer is saved. There is a newer message: dootz ${name} ask ${id}` : `${id} answer saved.`);
   } else if (action === "say-chat") {
     const [project, ...rest] = args;
