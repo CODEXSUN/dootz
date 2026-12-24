@@ -3,7 +3,7 @@
 // short wake-up line into its idle chat and leaves the messages in coditz until the worker reads them.
 // Every wake goes through wake() below and the one rule in wake.ts.
 // When coditz says queue "1", a planner decides every wake: then only slim.ts works and nothing here wakes by itself.
-import { call, type Json } from "./coditz.ts";
+import { call, NotReachable, type Json } from "./coditz.ts";
 import { chatOwner, chatState, deliverCodex, ready } from "./codex.ts";
 import { isPaused, loadConfig } from "./config.ts";
 import { createSlim } from "./slim.ts";
@@ -28,10 +28,12 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
   let mode: string | null = null;
   let failureSince: number | null = null;
   let failureKind: "unreachable" | "unauthorized" | null = null;
-  function noteCoditzFailure(error: unknown, assumeCoditz = false) {
+  let lastError = "";
+  /** true when coditz is away or refuses the token; any other error is not an outage. */
+  function noteCoditzFailure(error: unknown) {
     const message = errorMessage(error);
     const unauthorized = /coditz 401\b/.test(message);
-    if (!unauthorized && !assumeCoditz && !/^coditz \d/.test(message) && !/coditz request timed out|fetch failed|ECONN|network/i.test(message)) return false;
+    if (!unauthorized && !(error instanceof NotReachable)) return false;
     if (failureSince === null) failureSince = Date.now();
     if (unauthorized) {
       if (failureKind !== "unauthorized") log("coditz rejected the relay token (401), retrying in 30s");
@@ -42,16 +44,22 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
     }
     return true;
   }
+  function recovered() {
+    if (failureSince !== null) log(`reconnected after ${Math.max(0, Math.round((Date.now() - failureSince) / 1_000))} s`);
+    failureSince = null; failureKind = null;
+  }
+  /** The same error again and again gives one line. */
+  function logOnce(message: string) { if (message !== lastError) log(message); lastError = message; }
   async function readMode() {
     try {
       const next = (await call<{ queue?: string }>(cfg.url, token, "GET", "/health")).queue ?? "0";
-      if (failureSince !== null) log(`reconnected after ${Math.max(0, Math.round((Date.now() - failureSince) / 1_000))} s`);
-      failureSince = null; failureKind = null;
+      // /health needs no token: it proves that coditz is back, not that our token is good again
+      if (failureKind === "unreachable") recovered();
       if (next !== mode) log(`queue mode ${next}: ${next === "1" ? "planners decide every wake" : "limited wakes by dootz"}`);
       mode = next;
       return true;
     } catch (error) {
-      noteCoditzFailure(error, true);
+      if (!noteCoditzFailure(error)) logOnce(`coditz error: ${errorMessage(error)}`);
       return false;
     }
   }
@@ -85,7 +93,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
       if (!w.chat_id || !t || !["claimed", "working"].includes(String(t.status))) continue;
       await wake("continue", w.name, w.chat_id, process.cwd(), 0, `[dootz] ${t.number} is still open but your chat stopped. Continue the work now and do not end your turn until the code is committed and reported:\ndootz ${w.name} report ${t.number} --file report.md\nReport format: Changes / Commit / Checks / Assumptions / Open. Then END your turn (release the chat).`);
     }
-    })().catch((error) => { if (!noteCoditzFailure(error)) log(`watchdog error: ${errorMessage(error)}`); });
+    })().catch((error) => { if (!noteCoditzFailure(error)) logOnce(`watchdog error: ${errorMessage(error)}`); });
   }, 30_000);
 
   try {
@@ -105,11 +113,13 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
         if (mode === "1") {
           if (opts.dry) { log("queue mode 1: nothing to do in a dry run"); if (opts.once) return; await sleep(5_000); continue; }
           const didWork = await slim.round(wait);
+          recovered(); lastError = "";
           if (opts.once) return;
           if (didWork) await sleep(5_000);
           continue;
         }
         const pending = await call<Pending[]>(cfg.url, token, "GET", `/deliveries/pending?wait=${wait}`);
+        recovered();
         const byWorker = new Map<string, Pending[]>();
         for (const d of pending) byWorker.set(d.worker, [...(byWorker.get(d.worker) ?? []), d]);
         const sent = await Promise.all([...byWorker].map(async ([worker, list]) => {
@@ -122,7 +132,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
         if (!sent.some(Boolean)) await sleep(pending.length ? 3_000 : 0);
       } catch (error) {
         const message = errorMessage(error);
-        if (!noteCoditzFailure(error)) log(`relay error: ${message}`);
+        if (!noteCoditzFailure(error)) logOnce(`relay error: ${message}`);
         if (opts.once) return;
         await sleep(failureKind === "unauthorized" ? 30_000 : 3_000);
       }

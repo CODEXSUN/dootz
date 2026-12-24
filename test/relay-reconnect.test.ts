@@ -76,8 +76,8 @@ for (const mode of ["0", "watch", "1"]) {
     const relay = relayProcess(port, mode, homes.home, homes.codex);
     try {
       await started;
-      await stop(server); held = false;
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await stop(server); held = false; // longer than the one silent retry
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
       server = makeServer(); await listen(server, port);
       const output = await until(relay.read, (text) => text.includes("reconnected after"));
       assert.equal((output.match(/coditz not reachable, trying again/g) ?? []).length, 1, output);
@@ -118,6 +118,30 @@ test("a 401 is logged clearly once and does not end the relay", async () => {
     assert.equal(output.includes("coditz not reachable"), false);
     assert.equal(relay.child.exitCode, null);
   } finally { await kill(relay.child); await stop(server); rmSync(homes.root, { recursive: true, force: true }); }
+});
+
+test("a refused token is not called reconnected while only /health answers", async () => {
+  const homes = tempHomes(); let refuse = true;
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", "application/json");
+    if (request.url === "/health") { response.end(JSON.stringify({ queue: "0" })); return; }
+    if (refuse) { response.writeHead(401); response.end(JSON.stringify({ title: "Unauthorized" })); return; }
+    response.end("[]");
+  });
+  const port = await listen(server); const relay = relayProcess(port, "0", homes.home, homes.codex, 500);
+  try {
+    await until(relay.read, (text) => text.includes("rejected the relay token"));
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    assert.equal(relay.read().includes("reconnected"), false);
+    refuse = false;
+  } finally { await kill(relay.child); await stop(server); rmSync(homes.root, { recursive: true, force: true }); }
+});
+
+test("no coditz: plain words; writing is never sent twice", async () => {
+  let hits = 0; const server = createServer((request) => { hits++; request.socket.destroy(); }); const port = await listen(server); const url = `http://127.0.0.1:${port}`;
+  await assert.rejects(call(url, null, "POST", "/threads", {}), /coditz is not reachable at/); assert.equal(hits, 1);
+  await assert.rejects(call(url, null, "GET", "/board"), /coditz is not reachable at/); assert.equal(hits, 3);
+  await stop(server);
 });
 
 test("an unexpected response error is logged and the main loop continues", async () => {
