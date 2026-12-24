@@ -98,6 +98,16 @@ Decisions may include a recap of up to 600 characters and 1 to 3 distinct option
 
 Write one short question in simple English. Use `--lane general --project p` for General talk. Questions over 140 characters produce a warning and are still sent. Only zley can answer another person's technical, order, fix or test decision for sundar. A reason of 10 to 300 characters is required. Ideas require the author's idea-scope category. Sundar can undo delegated answers for 24 hours.
 
+## Project state cards
+
+```powershell
+dootz zley card coditz
+dootz zley card coditz --lane api
+dootz zley card coditz "Goal: Ship the API`nDone today: Tests pass`nNow: Review`nNext: Merge`nBlockers: None"
+```
+
+Without a lane, the command reads or saves the General card. A card has five lines named Goal, Done today, Now, Next and Blockers. Missing lines produce a warning. Cards can contain up to 8000 characters. If another person saves first, reload the card before trying again.
+
 ## Planner watch
 
 ```powershell

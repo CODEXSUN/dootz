@@ -11,6 +11,7 @@ import { idea as ideaCommand } from "./idea.ts";
 import { parseWatchOptions, watchPlanner } from "./watch.ts";
 import { chatAskCommand } from "./chat-asks.ts";
 import { decideHelp, decisionAnswerNotice } from "./signals.ts";
+import { stateCardCommand } from "./state-card.ts";
 
 const HELP = `dootz - coditz messenger (Codex workers)
 
@@ -40,6 +41,7 @@ Worker (run inside your own Codex chat):
   dootz <planner> propose A# --version <n> --note <text> --file <path> [--title <text>] [--summary <text>]
                            A proposal changes nothing until the owner accepts it.
   dootz <planner> cannot A# <reason> | say-chat <project> [--lane <name>] <text>
+  dootz <planner> card <project> [--lane <name>] ["<text>"]
   dootz <planner> ready <repo> <commit> "<note>" [--project p]
   dootz <planner> decide "<question>" [--recap "..."] [--options "Yes|Later"] [--lane name] [--project p] [--category c]
   dootz <planner> answer-for S12 "<answer>" --reason "..."
@@ -137,6 +139,10 @@ async function main(argv: string[]) {
   const token = getWorkerKey(worker);
   if (!token) throw new Error(`No token for '${worker}'. Join first: dootz join ${worker} <CODE>`);
   if (action === "me") { console.log(JSON.stringify(await call(cfg.url, token, "GET", "/me"), null, 2)); return; }
+  if (action === "card") {
+    await stateCardCommand(args, <T,>(method: string, path: string, body?: unknown) => call<T>(cfg.url, token, method, path, body), console.log);
+    return;
+  }
   if (action === "watch") {
     const { collectSec, maxHours } = parseWatchOptions(args);
     const needed = await watchPlanner({
