@@ -15,7 +15,7 @@ const calls = join(root, "calls.txt");
 writeFileSync(process.env.CODEX_EXE, `require("fs").appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(" ") + "\\n");`);
 const sent = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) : []);
 const { chatOwner, chatState, deliverCodex } = await import("../src/codex.ts");
-const { loadWakes, saveWakes, whyNotWake, WAKE_EVERY_MS } = await import("../src/wake.ts");
+const { claimReminder, loadReminders, loadWakes, pruneReminders, saveReminders, saveWakes, shouldRemind, whyNotWake, WAKE_EVERY_MS } = await import("../src/wake.ts");
 
 let n = 0;
 const chatId = () => `01a2aaaa-bbbb-7ccc-8ddd-${String(++n).padStart(12, "0")}`;
@@ -153,4 +153,25 @@ test("last wakes survive a restart", () => {
   assert.deepEqual(loadWakes().get("co1"), { at: 123, newest: 9 });
   writeFileSync(join(process.env.DOOTZ_HOME!, "wakes.json"), "{half");
   assert.equal(loadWakes().size, 0);
+});
+
+test("reminder once per open period; question closes it, answer and a later stop can remind again", () => {
+  const now = Date.now(), stopped = { state: "idle" as const, quietSec: 60, lastAt: now - 60_000 };
+  assert.equal(shouldRemind(stopped, now), true);
+  assert.equal(shouldRemind({ ...stopped, quietSec: 59 }, now), false);
+  assert.equal(shouldRemind({ ...stopped, state: "running" }, now), false);
+  const seen = new Map();
+  assert.equal(claimReminder("co1:T11", "working", stopped, "held", seen, now), true);
+  saveReminders(seen);
+  const afterRestart = loadReminders();
+  assert.equal(claimReminder("co1:T11", "working", stopped, "held", afterRestart, now + 120_000), false, "a second stop or restart does not remind again");
+  assert.equal(claimReminder("co1:T11", "waiting", stopped, "held", afterRestart, now + 120_000), false, "a question is not reminded");
+  pruneReminders(afterRestart, new Set()); // /board answered with waiting; the open reminder window is over
+  assert.equal(claimReminder("co1:T11", "working", stopped, "held", afterRestart, now + 180_000), true, "after the question is answered, a later stop gets one reminder");
+  assert.equal(claimReminder("co1:T11", "working", stopped, "held", afterRestart, now + 240_000), false, "that new stop is still only reminded once");
+  pruneReminders(afterRestart, new Set()); // reported/review, closed, removed, or held
+  for (const status of ["review", "reported", "held", "closed"]) assert.equal(claimReminder(`co1:${status}`, status, stopped, "held", afterRestart, now), false);
+  assert.equal(claimReminder("co1:T12", "claimed", stopped, "held", afterRestart, now + 120_000), true, "a new task gets one reminder");
+  assert.equal(claimReminder("co2:T11", "working", { ...stopped, state: "unknown" }, "held", afterRestart, now), false);
+  assert.equal(claimReminder("co3:T11", "working", stopped, "unknown", afterRestart, now), false);
 });

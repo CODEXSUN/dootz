@@ -79,7 +79,7 @@ test("the real relay follows the mode and survives a coditz restart", async () =
   const make = () => createServer((q, r) => {
     hits.push(q.url!.split("?")[0]!);
     r.setHeader("content-type", "application/json");
-    const body = q.url === "/health" ? { queue: mode } : q.url!.startsWith("/wakes/next") ? { wakes: [] } : [];
+    const body = q.url === "/health" ? { queue: mode } : q.url === "/board" ? { workers: [] } : q.url!.startsWith("/wakes/next") ? { wakes: [] } : [];
     setTimeout(() => r.end(JSON.stringify(body)), q.url === "/health" ? 0 : 100);
   });
   let s = make();
@@ -106,8 +106,13 @@ test("the real relay follows the mode and survives a coditz restart", async () =
   };
   try {
     const old = await run(1_500);
-    assert.ok(old.has("/deliveries/pending") && !old.has("/wakes/next") && !old.has("/relay/chats"));
+    assert.ok(old.has("/deliveries/pending") && !old.has("/wakes/next") && old.has("/relay/chats"), [...old].join());
+    mode = "watch";
+    const watch = await run(1_500);
+    assert.ok(watch.has("/deliveries/pending") && !watch.has("/wakes/next") && watch.has("/relay/chats"));
     mode = "1";
+    const planned = await run(1_500);
+    assert.ok(planned.has("/wakes/next") && !planned.has("/deliveries/pending") && planned.has("/relay/chats"));
     const slim = await run(1_500, true);
     assert.ok(slim.has("/wakes/next") && !slim.has("/deliveries/pending"), [...slim].join());
   } finally { s.closeAllConnections(); s.close(); }

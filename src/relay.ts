@@ -7,7 +7,7 @@ import { call, NotReachable, type Json } from "./coditz.ts";
 import { chatOwner, chatState, deliverCodex, ready } from "./codex.ts";
 import { isPaused, loadConfig } from "./config.ts";
 import { createSlim } from "./slim.ts";
-import { loadWakes, saveWakes, whyNotWake } from "./wake.ts";
+import { claimReminder, loadReminders, loadWakes, pruneReminders, saveReminders, saveWakes, whyNotWake } from "./wake.ts";
 
 type Pending = { id: number; worker: string; tool: string; chat_id: string; cwd: string };
 type BoardWorker = { name: string; chat_id?: string | null; thread?: Json | null };
@@ -21,6 +21,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
   if (!cfg.relay_token) throw new Error("No relay token. Run: dootz relay-token <token>");
   const token = cfg.relay_token;
   const wakes = loadWakes();
+  const reminders = loadReminders();
   const board = () => call<{ workers: BoardWorker[] }>(cfg.url, cfg.lead_token ?? token, "GET", "/board");
   const slim = createSlim({ api: (method, path, body) => call(cfg.url, token, method, path, body), board, chatState, chatOwner, deliver: deliverCodex, serverReady: () => ready(), log });
 
@@ -64,6 +65,10 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
     }
   }
   await readMode();
+  if (!opts.dry && mode !== null) {
+    try { await slim.report(isPaused()); }
+    catch (error) { logOnce(`chat state report failed: ${errorMessage(error)}`); }
+  }
 
   /** The only door into a chat. Returns true when a wake was sent (or would be, in a dry run). */
   async function wake(kind: "message" | "continue", worker: string, chatId: string, cwd: string, newest: number, line: string): Promise<boolean> {
@@ -81,17 +86,29 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
 
   log(`relay on ${cfg.url}${opts.dry ? " (dry run)" : ""}. Ctrl+C to stop; 'dootz pause' to hold.`);
 
-  // A worker with an active thread whose chat turn has ended gets a "continue" line. Checked every 30 s.
+  // A stopped worker gets one reminder per task. The task number is persisted so relay restarts cannot repeat it.
   const watchdog = setInterval(() => {
     void (async () => {
     if (!await readMode()) return;
-    if (mode === "1") { if (!opts.dry) await slim.report(isPaused()); return; }
+    if (!opts.dry) await slim.report(isPaused());
     if (isPaused() || opts.dry) return;
     const b = await board();
+    const activeTasks = new Set(b.workers.flatMap((w) => {
+      const t = w.thread;
+      return w.chat_id && t && ["claimed", "working"].includes(String(t.status)) ? [`${w.name}:${String(t.number)}`] : [];
+    }));
+    pruneReminders(reminders, activeTasks);
+    saveReminders(reminders);
     for (const w of b.workers) {
       const t = w.thread;
       if (!w.chat_id || !t || !["claimed", "working"].includes(String(t.status))) continue;
-      await wake("continue", w.name, w.chat_id, process.cwd(), 0, `[dootz] ${t.number} is still open but your chat stopped. Continue the work now and do not end your turn until the code is committed and reported:\ndootz ${w.name} report ${t.number} --file report.md\nReport format: Changes / Commit / Checks / Assumptions / Open. Then END your turn (release the chat).`);
+      const now = Date.now(), task = `${w.name}:${String(t.number)}`;
+      const state = chatState(w.chat_id, now);
+      if (!claimReminder(task, String(t.status), state, chatOwner(w.chat_id), reminders, now)) continue;
+      // Record before delivery so even a relay restart or uncertain delivery cannot send a second reminder.
+      saveReminders(reminders);
+      try { log(`reminder -> ${w.name} (${String(t.number)}): ${await deliverCodex(w.chat_id, `[dootz] ${String(t.number)} is still open. Finish it and report, or ask your question in coditz.`, process.cwd())}`); }
+      catch (error) { log(`reminder ${w.name} (${String(t.number)}) failed (${errorMessage(error)})`); }
     }
     })().catch((error) => { if (!noteCoditzFailure(error)) logOnce(`watchdog error: ${errorMessage(error)}`); });
   }, 30_000);
