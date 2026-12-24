@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,10 @@ function run(args: string[], env: NodeJS.ProcessEnv) {
 async function listen(server: Server) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+function config(home: string, url: string, keys: Record<string, string>) {
+  mkdirSync(join(home, "keys"), { recursive: true }); writeFileSync(join(home, "config.json"), JSON.stringify({ url }));
+  for (const [name, value] of Object.entries(keys)) writeFileSync(join(home, "keys", `${name}.key`), `${value}\n`);
 }
 
 test("idea commands list, show, create, edit with version guard, review, and comment", async () => {
@@ -41,7 +45,7 @@ test("idea commands list, show, create, edit with version guard, review, and com
   });
   const url = await listen(server); const home = mkdtempSync(join(tmpdir(), "dootz-idea-"));
   const source = join(home, "idea.md"); const out = join(home, "out.md");
-  writeFileSync(join(home, "config.json"), JSON.stringify({ url, tokens: { zley: "test-token" } }));
+  config(home, url, { zley: "test-token" });
   writeFileSync(source, "\uFEFFNew body\r\nsecond line\r\n");
   const env = { ...process.env, CODITZ_URL: url, DOOTZ_HOME: home };
   const invoke = (args: string[]) => run(["zley", "idea", ...args], env);
@@ -72,7 +76,7 @@ test("idea edit stops on a saved version conflict and never sends a write", asyn
     response.end(JSON.stringify({ id: 9, title: "Changed by cdz", body: "current", status: "plan", version: 8, updated_by: "cdz", updated_at: "2026-12-24T12:34:00Z" }));
   });
   const url = await listen(server); const home = mkdtempSync(join(tmpdir(), "dootz-idea-conflict-"));
-  writeFileSync(join(home, "config.json"), JSON.stringify({ url, tokens: { zley: "test-token" } }));
+  config(home, url, { zley: "test-token" });
   writeFileSync(join(home, "idea-versions.json"), JSON.stringify({ "zley:9": 7 }));
   writeFileSync(join(home, "idea.md"), "changed\n");
   try {
@@ -91,7 +95,7 @@ test("what one worker has read never counts for another; wrong options and wrong
     response.end(JSON.stringify(idea));
   });
   const url = await listen(server); const home = mkdtempSync(join(tmpdir(), "dootz-idea-two-")); const file = join(home, "a.md"); const out = join(home, "b.md");
-  writeFileSync(join(home, "config.json"), JSON.stringify({ url, tokens: { co1: "one", co2: "two" } })); writeFileSync(file, "new\n");
+  config(home, url, { co1: "one", co2: "two" }); writeFileSync(file, "new\n");
   const invoke = (...args: string[]) => run(args, { ...process.env, CODITZ_URL: url, DOOTZ_HOME: home });
   try {
     assert.equal((await invoke("co1", "idea", "show", "5", "--out", out)).status, 0);

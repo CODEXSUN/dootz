@@ -5,7 +5,7 @@
 // When coditz says queue "1", a planner decides every wake: then only slim.ts works and nothing here wakes by itself.
 import { call, NotReachable, type Json } from "./coditz.ts";
 import { chatOwner, chatState, deliverCodex, ready } from "./codex.ts";
-import { isPaused, loadConfig } from "./config.ts";
+import { getLeadKey, getRelayKey, isPaused, loadConfig } from "./config.ts";
 import { createSlim } from "./slim.ts";
 import { claimReminder, loadReminders, loadWakes, pruneReminders, saveReminders, saveWakes, whyNotWake } from "./wake.ts";
 
@@ -18,11 +18,14 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 
 export async function relay(opts: { once: boolean; dry: boolean; intervalSec: number }) {
   const cfg = loadConfig();
-  if (!cfg.relay_token) throw new Error("No relay token. Run: dootz relay-token <token>");
-  const token = cfg.relay_token;
+  const storedRelayKey = getRelayKey();
+  if (typeof storedRelayKey !== "string" || !storedRelayKey) throw new Error("No relay token. Run: dootz relay-token <token>");
+  const token: string = storedRelayKey;
   const wakes = loadWakes();
   const reminders = loadReminders();
-  const board = () => call<{ workers: BoardWorker[] }>(cfg.url, cfg.lead_token ?? token, "GET", "/board");
+  // The relay uses its own key for deliveries; board reads need the owner's key when configured.
+  const boardToken = getLeadKey() ?? token;
+  const board = () => call<{ workers: BoardWorker[] }>(cfg.url, boardToken, "GET", "/board");
   const slim = createSlim({ api: (method, path, body) => call(cfg.url, token, method, path, body), board, chatState, chatOwner, deliver: deliverCodex, serverReady: () => ready(), log });
 
   // The mode comes from coditz and may change while we run. Not reachable: keep the last one. Unknown at start: nobody is woken.

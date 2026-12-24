@@ -33,8 +33,9 @@ async function until(read: () => string, predicate: (text: string) => boolean, t
 function tempHomes() {
   const root = mkdtempSync(join(tmpdir(), "dootz-relay-reconnect-"));
   const home = join(root, "dootz"), codex = join(root, "codex");
-  mkdirSync(home); mkdirSync(codex);
-  writeFileSync(join(home, "config.json"), JSON.stringify({ tokens: {}, relay_token: "test-relay" }));
+  mkdirSync(join(home, "keys"), { recursive: true }); mkdirSync(codex);
+  writeFileSync(join(home, "config.json"), JSON.stringify({}));
+  writeFileSync(join(home, "keys", "_relay.key"), "test-relay\n");
   return { root, home, codex };
 }
 async function kill(child: ChildProcess) {

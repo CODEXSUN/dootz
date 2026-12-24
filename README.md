@@ -20,6 +20,10 @@ dootz relay-token <token>       # zley/sundar: POST /workers/dootz/tokens
 
 Codes are single-use and last 30 minutes. A new join ends the old session and revokes its token.
 
+## Local key files
+
+Worker keys live in `~/.dootz/keys/<worker>.key`; the lead and relay keys are `_lead.key` and `_relay.key`. Run `dootz keys move` once to move keys from an older `config.json`; until then, dootz keeps using that file and prints one reminder. `config.json` keeps the server address and settings. The relay uses `_relay.key` for delivery requests and `_lead.key` for the protected board request, falling back to its own key when no lead key exists. New key files are restricted to the current Windows user, SYSTEM, and Administrators. **All workers run under one Windows user, so this stops mix-ups, not a program that wants to read the other files.**
+
 ## Relay (keep it running on the owner PC)
 
 ```powershell

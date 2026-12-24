@@ -2,7 +2,7 @@
 // Needs: coditz API on a throwaway DB with DEV_ACTOR=1. Run: DOOTZ_E2E_URL=http://127.0.0.1:5599 node --test test/
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -41,6 +41,7 @@ test("dootz binds a Codex chat and relays the full thread flow", { skip: !URL_ }
   const chat = "01a2aaaa-bbbb-7ccc-8ddd-eeeeeeeeee01";
   fakeCodexChat(chat, jc.line);
   assert.match(cli("join", "co1", jc.code), /joined coditz as co1/);
+  assert.equal(readFileSync(join(env.DOOTZ_HOME, "keys", "co1.key"), "utf8").trim().startsWith("cdz_"), true);
   assert.match(cliFails("join", "co1", jc.code), /unknown, used/); // one-time
 
   const sup = await lead("POST", "/workers/co9/join-code");
@@ -106,7 +107,7 @@ test("dootz binds a Codex chat and relays the full thread flow", { skip: !URL_ }
   // rebind: new code ends the old session and old token
   const jc2 = await lead("POST", "/workers/co1/join-code");
   const chat2 = "01a2aaaa-bbbb-7ccc-8ddd-eeeeeeeeee02";
-  const oldToken = JSON.parse(execFileSync(process.execPath, ["-e", `console.log(JSON.stringify(require(${JSON.stringify(join(env.DOOTZ_HOME, "config.json"))})))`], { encoding: "utf8" })).tokens.co1;
+  const oldToken = readFileSync(join(env.DOOTZ_HOME, "keys", "co1.key"), "utf8").trim();
   fakeCodexChat(chat2, jc2.line);
   cli("join", "co1", jc2.code);
   assert.equal(JSON.parse(cli("co1", "me")).session.chat_id, chat2);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -124,7 +124,9 @@ for (const [status, title] of [[404, "Missing route"], [409, "queue is off"]] as
     });
     const url = await listen(server);
     const temp = mkdtempSync(join(tmpdir(), "dootz-cli-error-"));
-    writeFileSync(join(temp, "config.json"), JSON.stringify({ url, tokens: { zley: "test-token" } }));
+    mkdirSync(join(temp, "keys"));
+    writeFileSync(join(temp, "config.json"), JSON.stringify({ url }));
+    writeFileSync(join(temp, "keys", "zley.key"), "test-token\n");
     const result = await runCli(["zley", "queue"], { ...process.env, CODITZ_URL: url, DOOTZ_HOME: temp });
     try {
       assert.equal(result.status, 1);

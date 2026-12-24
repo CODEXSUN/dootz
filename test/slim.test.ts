@@ -85,8 +85,9 @@ test("the real relay follows the mode and survives a coditz restart", async () =
   let s = make();
   await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
   const port = (s.address() as { port: number }).port;
-  mkdirSync(join(home, "dootz"), { recursive: true });
-  writeFileSync(join(home, "dootz", "config.json"), JSON.stringify({ tokens: {}, relay_token: "test" }));
+  mkdirSync(join(home, "dootz", "keys"), { recursive: true });
+  writeFileSync(join(home, "dootz", "config.json"), JSON.stringify({}));
+  writeFileSync(join(home, "dootz", "keys", "_relay.key"), "test\n");
   const run = async (ms: number, restart = false) => {
     hits = [];
     const p = spawn(process.execPath, ["src/cli.ts", "relay"], { env: { ...process.env, DOOTZ_HOME: join(home, "dootz"), CODEX_HOME: join(home, "codex"), CODITZ_URL: `http://127.0.0.1:${port}` }, stdio: "ignore" });

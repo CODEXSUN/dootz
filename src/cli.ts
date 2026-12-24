@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { call, type Json } from "./coditz.ts";
 import { findChatByCode } from "./codex.ts";
-import { loadConfig, saveConfig, setPaused, isPaused } from "./config.ts";
+import { getRelayKey, getWorkerKey, listWorkerKeys, loadConfig, saveConfig, saveRelayKey, saveWorkerKey, setPaused, isPaused, validateKeyName, moveLegacyKeys } from "./config.ts";
 import { LEAD_HELP, lead, PLANNER_COMMANDS } from "./lead.ts";
 import { relay } from "./relay.ts";
 import { idea as ideaCommand } from "./idea.ts";
@@ -13,6 +13,7 @@ const HELP = `dootz - coditz messenger (Codex workers)
 Owner / relay:
   dootz setup [url]                 set coditz url (default http://127.0.0.1:5500)
   dootz relay-token <token>         save the relay token (worker 'dootz')
+  dootz keys move                   move legacy keys to per-name key files
   dootz relay [--once] [--dry]      wake idle workers, one line per chat
   dootz pause | resume | status
 
@@ -82,13 +83,14 @@ async function main(argv: string[]) {
   if (cmd === "lead") { await lead(rest); return; }
 
   if (cmd === "setup") { cfg.url = rest[0] ?? cfg.url; saveConfig(cfg); console.log(`coditz url: ${cfg.url}`); return; }
-  if (cmd === "relay-token") { if (!rest[0]) throw new Error("token missing"); cfg.relay_token = rest[0]; saveConfig(cfg); console.log("relay token saved"); return; }
+  if (cmd === "relay-token") { if (!rest[0]) throw new Error("token missing"); saveRelayKey(rest[0]); console.log("relay token saved"); return; }
   if (cmd === "pause") { setPaused(true); console.log("relay paused"); return; }
   if (cmd === "resume") { setPaused(false); console.log("relay resumed"); return; }
   if (cmd === "status") {
-    console.log(`url: ${cfg.url}\nrelay: ${cfg.relay_token ? "token set" : "no token"}${isPaused() ? " (PAUSED)" : ""}\nworkers: ${Object.keys(cfg.tokens).join(", ") || "none"}`);
+    console.log(`url: ${cfg.url}\nrelay: ${getRelayKey() ? "token set" : "no token"}${isPaused() ? " (PAUSED)" : ""}\nworkers: ${listWorkerKeys().join(", ") || "none"}`);
     return;
   }
+  if (cmd === "keys" && rest[0] === "move") { moveLegacyKeys(); return; }
   if (cmd === "relay") {
     const every = rest.indexOf("--every");
     if (rest.includes("--push")) throw new Error("--push is gone: it flooded the chats. Messages wait in coditz; the relay sends one wake.");
@@ -98,11 +100,11 @@ async function main(argv: string[]) {
   if (cmd === "join") {
     const [worker, code] = rest;
     if (!worker || !code) throw new Error("usage: dootz join <worker> <CODE>");
+    validateKeyName(worker);
     const chat = findChatByCode(code);
     if (!chat) throw new Error(`No Codex chat contains '${code}'. Paste the join line into this chat first, then run the command from the same chat.`);
     const r = await call<Json>(cfg.url, null, "POST", "/join", { worker, code, tool: "codex", chat_id: chat.chatId, cwd: chat.cwd });
-    cfg.tokens[worker] = String(r.token);
-    saveConfig(cfg);
+    saveWorkerKey(worker, String(r.token));
     console.log(`joined coditz as ${worker} (${r.role}); chat ${chat.chatId} bound. Next: dootz ${worker} next`);
     return;
   }
@@ -110,7 +112,7 @@ async function main(argv: string[]) {
   // worker commands: dootz <worker> <action> ...
   const worker = cmd;
   const [action, ...args] = rest;
-  const token = cfg.tokens[worker];
+  const token = getWorkerKey(worker);
   if (!token) throw new Error(`No token for '${worker}'. Join first: dootz join ${worker} <CODE>`);
   if (action === "me") { console.log(JSON.stringify(await call(cfg.url, token, "GET", "/me"), null, 2)); return; }
   if (action === "wait") {
