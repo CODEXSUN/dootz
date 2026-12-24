@@ -1,5 +1,8 @@
 # Changelog: dootz
 
+## Next
+- `dootz <me> idea list|show|new|edit|review|comment`: write ideas from Markdown files. Never overwrites a change of somebody else.
+
 ## 1.0.3 (23 Dec 2026)
 - Added planner commands for wakes, queue placement, summaries, and task posting options.
 - Added fake-Coditz tests for command routes, request bodies, output, and API errors.

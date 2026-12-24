@@ -87,7 +87,7 @@ dootz zley idea comment 42 "I can help prototype this."
 dootz zley idea comment 42 "Here is a detail." --reply 7
 ```
 
-`show --out` refuses to replace an existing file unless you pass `--force`. It records the idea version in `~/.dootz/idea-versions.json`; `edit` stops if that version changed after you opened it. Idea text is read as UTF-8, including a BOM, and line endings are normalized to LF.
+`show --out` refuses to replace an existing file unless you pass `--force`. It records the idea version in `~/.dootz/idea-versions.json`; `edit` stops if that version changed after you opened it. Each worker has their own record there. Idea text is read as UTF-8, including a BOM, and line endings are normalized to LF.
 
 ## Env
 

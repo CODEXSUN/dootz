@@ -122,7 +122,7 @@ async function main(argv: string[]) {
     return;
   }
   if (action === "next") { printThread(await call<Json>(cfg.url, token, "GET", "/me/next")); return; }
-  if (action === "idea") { await ideaCommand(args, token, cfg); return; }
+  if (action === "idea") { await ideaCommand(args, token, cfg, worker!); return; }
   // Planners (cos, tlabs, tcon …) run the team under their own name: board, post, say, thread, close, rework …
   if (PLANNER_COMMANDS.includes(action ?? "")) { await lead([action as string, ...args], { token, name: worker }); return; }
   // Planner only (coditz checks the role): record the owner's exact words, e.g. dootz cos raw sundar "<text>".

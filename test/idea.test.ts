@@ -52,7 +52,7 @@ test("idea commands list, show, create, edit with version guard, review, and com
     assert.equal(result.status, 0, result.stderr); assert.equal(readFileSync(out, "utf8"), "Old body\n"); assert.match(result.stdout, /Existing comment/);
     result = await invoke(["show", "42", "--out", out]); assert.equal(result.status, 1); assert.match(result.stderr, /Refusing to overwrite/);
     result = await invoke(["new", "A new idea", "--file", source, "--summary", "A summary", "--category", "product", "--tags", "one,two"]);
-    assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /43 .*\/ideas\/new-idea/);
+    assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /43 http:\/\/127\.0\.0\.1:\d+\/ideas\/43/);
     result = await invoke(["edit", "improve-onboarding", "--file", source, "--title", "Renamed", "--tags", "one,two"]);
     assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /version 4/);
     assert.deepEqual(seen.find((item) => item.method === "PATCH")?.body, { version: 3, body: "New body\nsecond line\n", title: "Renamed", tags: ["one", "two"] });
@@ -60,7 +60,7 @@ test("idea commands list, show, create, edit with version guard, review, and com
     result = await invoke(["comment", "42", "A comment", "with detail"]); assert.equal(result.status, 0, result.stderr);
     result = await invoke(["comment", "42", "A reply", "--reply", "7"]); assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(seen.slice(-2).map((item) => item.body), [{ body: "A comment with detail" }, { body: "A reply", parent_id: 7 }]);
-    assert.equal(JSON.parse(readFileSync(join(home, "idea-versions.json"), "utf8"))["42"], 4);
+    assert.equal(JSON.parse(readFileSync(join(home, "idea-versions.json"), "utf8"))["zley:42"], 4);
     assert.equal(existsSync(join(home, "idea.md")), true);
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); rmSync(home, { recursive: true, force: true }); }
 });
@@ -73,11 +73,38 @@ test("idea edit stops on a saved version conflict and never sends a write", asyn
   });
   const url = await listen(server); const home = mkdtempSync(join(tmpdir(), "dootz-idea-conflict-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ url, tokens: { zley: "test-token" } }));
-  writeFileSync(join(home, "idea-versions.json"), JSON.stringify({ "9": 7 }));
+  writeFileSync(join(home, "idea-versions.json"), JSON.stringify({ "zley:9": 7 }));
   writeFileSync(join(home, "idea.md"), "changed\n");
   try {
     const result = await run(["zley", "idea", "edit", "9", "--file", join(home, "idea.md")], { ...process.env, CODITZ_URL: url, DOOTZ_HOME: home });
     assert.equal(result.status, 1); assert.match(result.stderr, /cdz at 2026-12-24T12:34:00Z/);
     assert.deepEqual(seen, ["GET /ideas/9"]);
+  } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); rmSync(home, { recursive: true, force: true }); }
+});
+
+test("what one worker has read never counts for another; wrong options and wrong encodings stop before any call", async () => {
+  const seen: string[] = []; const idea = { id: 5, title: "T", body: "old", status: "plan", version: 1, updated_by: "co1", updated_at: "now" };
+  const server = createServer(async (request, response) => {
+    let text = ""; for await (const chunk of request) text += chunk;
+    seen.push(`${request.method} ${request.url}`); response.setHeader("content-type", "application/json");
+    if (request.method === "PATCH") Object.assign(idea, { body: JSON.parse(text).body, version: idea.version + 1 });
+    response.end(JSON.stringify(idea));
+  });
+  const url = await listen(server); const home = mkdtempSync(join(tmpdir(), "dootz-idea-two-")); const file = join(home, "a.md"); const out = join(home, "b.md");
+  writeFileSync(join(home, "config.json"), JSON.stringify({ url, tokens: { co1: "one", co2: "two" } })); writeFileSync(file, "new\n");
+  const invoke = (...args: string[]) => run(args, { ...process.env, CODITZ_URL: url, DOOTZ_HOME: home });
+  try {
+    assert.equal((await invoke("co1", "idea", "show", "5", "--out", out)).status, 0);
+    assert.equal((await invoke("co2", "idea", "show", "5", "--out", out, "--force")).status, 0);
+    assert.equal((await invoke("co1", "idea", "edit", "5", "--file", file)).status, 0);
+    const late = await invoke("co2", "idea", "edit", "5", "--file", file);
+    assert.equal(late.status, 1); assert.match(late.stderr, /changed since your saved version/);
+    seen.length = 0;
+    const option = await invoke("co1", "idea", "new", "X", "--file", file, "--tag", "a");
+    assert.equal(option.status, 1); assert.match(option.stderr, /Unknown option --tag\. Allowed here: .*--tags/);
+    writeFileSync(file, Buffer.from("\uFEFFhello", "utf16le"));
+    const encoding = await invoke("co1", "idea", "new", "X", "--file", file);
+    assert.equal(encoding.status, 1); assert.match(encoding.stderr, /not UTF-8/);
+    assert.deepEqual(seen, []);
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); rmSync(home, { recursive: true, force: true }); }
 });
