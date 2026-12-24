@@ -77,6 +77,18 @@ dootz zley place T5 --before T8      # --end, --worker co1, or --release
 dootz zley post --project p --title t --worker co1 --file prompt.md --after T2,T3 --priority 2 --hold
 ```
 
+## Planner watch
+
+```powershell
+dootz zley watch --collect 300 --max-hours 8
+```
+
+Watch waits up to eight hours by default. A report, question, queue block, relay alert, direct message from Sundar or a senior, or a stuck task created by this planner starts a batch. It collects for up to 300 seconds. A question limits collection to 60 seconds. Ack, progress, note, and mention do not start a batch. Unknown delivery kinds do.
+
+Watch prints one summary line per item, then full report and question text up to 4,000 characters each. For a longer item, run `dootz zley thread T12` to read the rest. Delivery IDs are confirmed only after the batch is printed, so a stopped watch can be restarted without losing a batch. Stuck task notices are remembered in `~/.dootz/planner-watch.json`. Exit code 0 means the planner needs attention. Exit code 2 means the wait ended without work.
+
+In queue mode 0 the relay applies the same planner message rules and sends one wake per collected batch. The wake runs `watch --collect 0` to print the pending work immediately. Queue mode 1 keeps its explicit wake rules; worker wakes are unchanged.
+
 ## Write an idea
 
 Planner and owner tokens can read and write ideas from the CLI. The owner makes review decisions in the browser; the CLI can request review but has no go or reject command.

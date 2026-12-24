@@ -7,22 +7,28 @@ import { call, NotReachable, type Json } from "./coditz.ts";
 import { chatOwner, chatState, deliverCodex, ready } from "./codex.ts";
 import { getLeadKey, getRelayKey, isPaused, loadConfig } from "./config.ts";
 import { createSlim } from "./slim.ts";
+import { plannerNeedsMessage, type PendingDelivery } from "./watch.ts";
 import { claimReminder, loadReminders, loadWakes, pruneReminders, saveReminders, saveWakes, whyNotWake } from "./wake.ts";
 
-type Pending = { id: number; worker: string; tool: string; chat_id: string; cwd: string };
-type BoardWorker = { name: string; chat_id?: string | null; thread?: Json | null };
+type Pending = PendingDelivery & { tool: string; chat_id: string; cwd: string };
+type BoardWorker = { name: string; role?: string; chat_id?: string | null; thread?: Json | null };
+type PlannerBatch = { items: Map<number, Pending>; since: number; questionAt: number | null };
+export function plannerBatchDueAt(batch: Pick<PlannerBatch, "since" | "questionAt">, collectSec: number) {
+  return Math.min(batch.since + Math.max(0, collectSec) * 1_000, batch.questionAt === null ? Number.POSITIVE_INFINITY : batch.questionAt + 60_000);
+}
 
 const log = (msg: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${msg}`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-export async function relay(opts: { once: boolean; dry: boolean; intervalSec: number }) {
+export async function relay(opts: { once: boolean; dry: boolean; intervalSec: number }, plannerCollectSec = 300) {
   const cfg = loadConfig();
   const storedRelayKey = getRelayKey();
   if (typeof storedRelayKey !== "string" || !storedRelayKey) throw new Error("No relay token. Run: dootz relay-token <token>");
   const token: string = storedRelayKey;
   const wakes = loadWakes();
   const reminders = loadReminders();
+  const plannerBatches = new Map<string, PlannerBatch>();
   // The relay uses its own key for deliveries; board reads need the owner's key when configured.
   const boardToken = getLeadKey() ?? token;
   const board = () => call<{ workers: BoardWorker[] }>(cfg.url, boardToken, "GET", "/board");
@@ -143,16 +149,75 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
         }
         const pending = await call<Pending[]>(cfg.url, token, "GET", `/deliveries/pending?wait=${wait}`);
         recovered();
+        let roles = new Map<string, string>();
+        if (pending.length) {
+          try { roles = new Map((await board()).workers.map((worker) => [worker.name, String(worker.role ?? "")])); }
+          catch { /* Preserve the existing worker wake behavior if planner roles cannot be read. */ }
+        }
+        const plannerNames = new Set([...roles].filter(([, role]) => role === "owner" || role === "planner").map(([name]) => name));
+        const creators = new Map<number, string>();
+        if (plannerNames.size && getLeadKey()) {
+          try {
+            const deliveries = await call<Array<{ id: number; created_by?: string }>>(cfg.url, getLeadKey()!, "GET", "/deliveries?status=pending");
+            for (const delivery of deliveries) creators.set(Number(delivery.id), String(delivery.created_by ?? ""));
+          } catch { /* Unknown authors fail open and still get a wake. */ }
+        }
         const byWorker = new Map<string, Pending[]>();
-        for (const d of pending) byWorker.set(d.worker, [...(byWorker.get(d.worker) ?? []), d]);
+        const plannerCurrent = new Map<string, Pending[]>();
+        for (const d of pending) {
+          if (plannerNames.has(d.worker)) {
+            const inlineSender = d.body.match(/(?:^|\n)\[coditz\] from ([^:\r\n]+):/i)?.[1]?.trim() ?? "";
+            const created_by = creators.get(d.id) || inlineSender || d.created_by || "";
+            const senderRole = roles.get(created_by) ?? roles.get(created_by.toLowerCase());
+            if (!plannerNeedsMessage({ kind: d.kind, created_by }, senderRole)) continue;
+            plannerCurrent.set(d.worker, [...(plannerCurrent.get(d.worker) ?? []), d]);
+            continue;
+          }
+          byWorker.set(d.worker, [...(byWorker.get(d.worker) ?? []), d]);
+        }
+        for (const [worker, batch] of plannerBatches) {
+          const currentIds = new Set((plannerCurrent.get(worker) ?? []).map((item) => item.id));
+          for (const id of batch.items.keys()) if (!currentIds.has(id)) batch.items.delete(id);
+          if (!batch.items.size) plannerBatches.delete(worker);
+        }
+        const now = Date.now();
+        for (const [worker, list] of plannerCurrent) {
+          let batch = plannerBatches.get(worker);
+          if (!batch) { batch = { items: new Map(), since: now, questionAt: null }; plannerBatches.set(worker, batch); }
+          for (const item of list) if (!batch.items.has(item.id)) {
+            batch.items.set(item.id, item);
+            if (item.kind.toLowerCase() === "question") batch.questionAt = Math.min(batch.questionAt ?? Number.POSITIVE_INFINITY, now);
+          }
+        }
+        const dueBatches = [...plannerBatches].filter(([, batch]) => now >= plannerBatchDueAt(batch, plannerCollectSec));
+        const plannerSent = await Promise.all(dueBatches.map(async ([worker, batch]) => {
+          const list = [...batch.items.values()];
+          const latest = Math.max(...list.map((item) => item.id));
+          const line = `[dootz] ${list.length} item(s) need your attention in coditz. Run: dootz ${worker} watch --collect 0, then act on the summary.`;
+          const didSend = await wake("message", worker, list[0]!.chat_id, list[0]!.cwd, latest, line).catch((err: Error) => { log(`wake ${worker} FAILED: ${err.message}`); return false; });
+          if (didSend) plannerBatches.delete(worker);
+          return didSend;
+        }));
         const sent = await Promise.all([...byWorker].map(async ([worker, list]) => {
           const d = list[0]!;
           if (d.tool !== "codex") return false;
           return wake("message", worker, d.chat_id, d.cwd, Math.max(...list.map((x) => x.id)), `[dootz] ${list.length} message(s) for you in coditz. Run: dootz ${worker} wait --max 5 , act on them (do the work, commit, report in the Changes/Commit/Checks/Assumptions/Open format), then END your turn to release the chat.`)
             .catch((err: Error) => { log(`wake ${worker} FAILED: ${err.message}`); return false; });
         }));
-        if (opts.once) return;
-        if (!sent.some(Boolean)) await sleep(pending.length ? 3_000 : 0);
+        const nextPlannerDeadline = Math.min(...[...plannerBatches.values()].map((batch) => plannerBatchDueAt(batch, plannerCollectSec)));
+        if (opts.once) {
+          if (dueBatches.length) return;
+          if (!plannerBatches.size) return;
+          await sleep(Math.max(0, Math.min(25_000, nextPlannerDeadline - Date.now())));
+          continue;
+        }
+        if (!sent.some(Boolean) && !plannerSent.some(Boolean)) {
+          if (plannerBatches.size && byWorker.size === 0) {
+            const remaining = nextPlannerDeadline - Date.now();
+            await sleep(remaining <= 0 ? 3_000 : Math.min(25_000, remaining));
+          }
+          else await sleep(pending.length ? 3_000 : 0);
+        }
       } catch (error) {
         const message = errorMessage(error);
         if (!noteCoditzFailure(error)) logOnce(`relay error: ${message}`);

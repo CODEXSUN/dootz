@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // dootz - messenger between coditz and AI workers.
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { call, type Json } from "./coditz.ts";
 import { findChatByCode } from "./codex.ts";
-import { getRelayKey, getWorkerKey, listWorkerKeys, loadConfig, saveConfig, saveRelayKey, saveWorkerKey, setPaused, isPaused, validateKeyName, moveLegacyKeys } from "./config.ts";
+import { getRelayKey, getWorkerKey, listWorkerKeys, loadConfig, saveConfig, saveRelayKey, saveWorkerKey, setPaused, isPaused, validateKeyName, moveLegacyKeys, HOME } from "./config.ts";
 import { LEAD_HELP, lead, PLANNER_COMMANDS } from "./lead.ts";
 import { relay } from "./relay.ts";
 import { idea as ideaCommand } from "./idea.ts";
+import { parseWatchOptions, watchPlanner } from "./watch.ts";
 
 const HELP = `dootz - coditz messenger (Codex workers)
 
@@ -31,6 +33,7 @@ Worker (run inside your own Codex chat):
   dootz <worker> note <T#> <text>
   dootz <worker> raw <speaker> <text>  (planners: record the owner's exact words)
   dootz <planner> idea list|show|new|edit|review|comment ...  write and manage ideas
+  dootz <planner> watch [--collect 300] [--max-hours 8]  wait for planner work, then exit
   dootz <planner> board | post --project p --title t --worker w --file f | say <w> <text> | thread <T#> | close|rework <T#> [note]
   dootz <planner> wake <worker> | resend <T#|d#> | stop <worker> | hold|unhold <worker|T#>
   dootz <planner> needs | summary | queue [--worker w] [--json] | place T# --before T# | --end | --worker w | --release
@@ -44,6 +47,11 @@ Commit: <commit id> on <branch>
 Checks: <typecheck / build / smoke results>
 Assumptions: <choices you made, or none>
 Open: <what is left, or none>`;
+
+async function printWatchBatch(text: string) {
+  if (process.stdout.write(`${text}\n`)) return;
+  await new Promise<void>((resolve) => process.stdout.once("drain", resolve));
+}
 
 function checkReport(text: string) {
   const missing = ["Changes:", "Commit:", "Checks:", "Assumptions:", "Open:"].filter((k) => !new RegExp(`^\\s*[-*]?\\s*\\**${k}`, "mi").test(text));
@@ -115,6 +123,19 @@ async function main(argv: string[]) {
   const token = getWorkerKey(worker);
   if (!token) throw new Error(`No token for '${worker}'. Join first: dootz join ${worker} <CODE>`);
   if (action === "me") { console.log(JSON.stringify(await call(cfg.url, token, "GET", "/me"), null, 2)); return; }
+  if (action === "watch") {
+    const { collectSec, maxHours } = parseWatchOptions(args);
+    const needed = await watchPlanner({
+      planner: worker,
+      collectSec,
+      maxHours,
+      statePath: join(HOME, "planner-watch.json"),
+      api: (method, path, body) => call(cfg.url, token, method, path, body),
+      print: printWatchBatch,
+    });
+    process.exitCode = needed ? 0 : 2;
+    return;
+  }
   if (action === "wait") {
     const i = args.indexOf("--max");
     const max = Math.min(Number(i >= 0 ? args[i + 1] : 300) || 300, 300);
