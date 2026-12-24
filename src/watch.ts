@@ -52,7 +52,7 @@ export function plannerNeedsMessage(message: Pick<PendingDelivery, "kind" | "cre
   if (["report", "question", "queue", "relay-alert"].includes(kind)) return true;
   if (kind === "nudge") {
     const sender = String(message.created_by ?? "").toLowerCase();
-    return sender === "sundar" || ["owner", "planner"].includes(String(senderRole ?? "").toLowerCase()) || !sender || !senderRole;
+    return sender === "sundar" || ["owner", "planner", "junior_planner"].includes(String(senderRole ?? "").toLowerCase()) || !sender || !senderRole;
   }
   return true;
 }

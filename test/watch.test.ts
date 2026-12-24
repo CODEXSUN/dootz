@@ -58,6 +58,7 @@ test("planner wake rules cover every specified kind and fail open for unknown ki
   for (const kind of ["report", "question", "queue", "relay-alert", "new-kind"]) assert.equal(plannerNeedsMessage({ kind }), true, kind);
   assert.equal(plannerNeedsMessage({ kind: "nudge", created_by: "sundar" }, "owner"), true);
   assert.equal(plannerNeedsMessage({ kind: "nudge", created_by: "zley" }, "planner"), true);
+  assert.equal(plannerNeedsMessage({ kind: "nudge", created_by: "cdz" }, "junior_planner"), true, "a junior planner hands work over by nudge");
   assert.equal(plannerNeedsMessage({ kind: "nudge", created_by: "co1" }, "worker"), false);
   assert.equal(plannerNeedsMessage({ kind: "nudge" }), true, "unknown sender details are not hidden");
 });

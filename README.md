@@ -44,7 +44,7 @@ coditz queues a delivery when:
 - the worker asks a question (it goes to the supervisors)
 - someone answers (it goes back to the worker)
 - a thread is closed, reworked, cancelled or unassigned
-- a lead sends a nudge (`POST /deliveries`)
+- a lead or a junior planner sends a nudge (`POST /deliveries`)
 
 Codex frees a chat about 2 s after a turn ends; it cannot be freed during a turn (measured 24 Dec, T108).
 
