@@ -91,6 +91,19 @@ Watch peeks at the caller's inbox and leaves quiet messages unread. Access error
 
 In queue mode 0 the relay applies the same planner message rules and sends one wake per collected batch. The wake runs `watch --collect 0` to print the pending work immediately. Queue mode 1 keeps its explicit wake rules; worker wakes are unchanged.
 
+Chat asks end watch collection immediately and print the full ask. Read and answer them with these commands.
+
+```powershell
+dootz zley asks
+dootz zley ask A12
+dootz zley reply A12 --last 42 "Answer"
+dootz zley reply A12 --last 42 --file answer.md
+dootz zley cannot A12 "Need more information"
+dootz zley say-chat project --lane "Lane name" "Reply"
+```
+
+Use the message ID printed by `ask` for `--last`. If a newer question arrived, the answer is saved and the ask returns to waiting. `ask T12` continues to ask a task question. Chat text is printed as framed data.
+
 ## Write an idea
 
 Planner and owner tokens can read and write ideas from the CLI. The owner makes review decisions in the browser; the CLI can request review but has no go or reject command.

@@ -94,6 +94,17 @@ test("a question caps collecting at 60 seconds", async () => {
   } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
+test("a chat ask ends collection immediately and prints its full text", async () => {
+  const body = "Ask A12 " + "x".repeat(5_000) + " END";
+  const fixture = watchFixture([message(40, "report"), message(41, "ask", body)]);
+  const temp = mkdtempSync(join(tmpdir(), "dootz-watch-ask-"));
+  try {
+    assert.equal(await watchPlanner(fixture.options(join(temp, "state.json"), 300)), true);
+    assert.equal(fixture.time(), 1_000);
+    assert.ok(fixture.output[0]?.includes(body));
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
+
 test("stuck tasks created by this planner print once across a watch restart", async () => {
   const temp = mkdtempSync(join(tmpdir(), "dootz-watch-stuck-"));
   const path = join(temp, "planner-watch.json");
@@ -196,6 +207,7 @@ test("relay waits for a planner batch and sends only one wake while workers keep
         { ...message(20, "progress", "quiet planner item"), tool: "codex", chat_id: "planner-chat", cwd: "" },
         { ...message(21, "question", "planner needs an answer"), tool: "codex", chat_id: "planner-chat", cwd: "" },
         { ...message(22, "report", "planner has a report"), tool: "codex", chat_id: "planner-chat", cwd: "" },
+        { ...message(24, "ask", "Ask A12 needs attention"), tool: "codex", chat_id: "planner-chat", cwd: "" },
         { ...message(23, "progress", "worker still wakes", 9, "co1"), tool: "codex", chat_id: "worker-chat", cwd: "" },
       ] : [];
     response.end(JSON.stringify(value));
@@ -210,7 +222,7 @@ test("relay waits for a planner batch and sends only one wake while workers keep
     process.env.CODITZ_URL = url;
     const { relay } = await import("../src/relay.ts");
     console.log = (...values) => logs.push(values.join(" "));
-    await relay({ once: true, dry: true, intervalSec: 5 }, 0);
+    await relay({ once: true, dry: true, intervalSec: 5 }, 300);
     assert.equal(logs.filter((line) => line.includes("wake zley (dry, message)")).length, 1, logs.join("\n"));
     assert.equal(logs.filter((line) => line.includes("wake co1 (dry, message)")).length, 1, logs.join("\n"));
   } finally {

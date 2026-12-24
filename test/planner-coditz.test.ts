@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const coditz = fileURLToPath(new URL("../../coditz/", import.meta.url));
 const tsx = join(coditz, "node_modules", "tsx", "dist", "cli.mjs");
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const runFile = promisify(execFile);
 async function freePort() {
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -76,6 +78,7 @@ test("planner watch against real Coditz in queue modes 0 and 1", { skip: process
     const code = await request("sundar", "POST", "/workers/cos/join-code");
     const joined = await request("sundar", "POST", "/join", { worker: "cos", code: code.code, tool: "codex", chat_id: "01a2aaaa-bbbb-7ccc-8ddd-eeeeeeeeee95" });
     writeFileSync(join(env.DOOTZ_HOME, "keys", "cos.key"), joined.token);
+    await request("sundar", "POST", "/projects", { code: "chatask", name: "Chat ask test", team: "qa" });
     for (const queue of ["0", "1"]) {
       if (queue === "1") { await stop(api); await start(queue); }
       for (const name of ["zley", "cos"]) {
@@ -99,6 +102,27 @@ test("planner watch against real Coditz in queue modes 0 and 1", { skip: process
       await Promise.all([finish(first), finish(second), finish(junior)]);
       assert.equal((await request("zley", "GET", "/me/inbox?peek=1")).messages.length, 0);
       assert.equal((await request("cos", "GET", "/me/inbox?peek=1")).messages.length, 0);
+      const lane = await request("sundar", "POST", "/chat/lanes", { project: "chatask", name: `Lane ${queue}`, goal: "Test" });
+      const posted = await request("sundar", "POST", "/chat", { project: "chatask", lane_id: lane.id, body: "@cos What is the plan?" });
+      const ask = `A${posted.asks[0].id}`;
+      const cli = async (...args: string[]) => (await runFile(process.execPath, ["src/cli.ts", "cos", ...args], { env, timeout: 10_000 })).stdout;
+      const startTime = Date.now();
+      const notice = await cli("watch", "--collect", "300", "--max-hours", "0.02");
+      assert.ok(Date.now() - startTime < 3_000, "chat ask should end watch immediately");
+      assert.match(notice, /Ask A\d+.*What is the plan/);
+      const context = await request("cos", "GET", `/chat/asks/${ask}`);
+      const pack = await cli("ask", ask);
+      assert.match(pack, new RegExp(`--last ${context.last_message_id}`));
+      assert.match(pack, /"time":"\d{4}-\d{2}-\d{2}/);
+      assert.match(await cli("asks"), new RegExp(ask));
+      await request("sundar", "POST", "/chat", { project: "chatask", lane_id: lane.id, body: "@cos One more detail" });
+      assert.match(await cli("reply", ask, "--last", String(context.last_message_id), "First answer"), /newer message/);
+      const newer = await request("cos", "GET", `/chat/asks/${ask}`);
+      assert.match(await cli("reply", ask, "--last", String(newer.last_message_id), "Final answer"), /answer saved/);
+      const chat = await request("sundar", "GET", `/chat?project=chatask&lane=${lane.id}`);
+      assert.ok((chat as unknown as Array<{ body: string }>).some(m => m.body === "Final answer"));
+      const remaining = await request("cos", "GET", "/me/inbox?peek=1");
+      await request("cos", "POST", "/me/inbox/confirm", { ids: remaining.messages.map((m: { id: number }) => m.id) });
     }
     const controller = new AbortController();
     const peek = fetch(`${url}/me/inbox?peek=1&wait=5`, { headers: { "X-Actor": "cos" }, signal: controller.signal }).catch(() => undefined);

@@ -166,6 +166,8 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
         const plannerCurrent = new Map<string, Pending[]>();
         for (const d of pending) {
           if (plannerNames.has(d.worker)) {
+            // An ask remains in the inbox until the chat reads it. Its wake survives relay restarts.
+            if (d.kind.toLowerCase() === "ask" && (wakes.get(d.worker)?.newest ?? 0) >= d.id) continue;
             const inlineSender = d.body.match(/(?:^|\n)\[coditz\] from ([^:\r\n]+):/i)?.[1]?.trim() ?? "";
             const created_by = creators.get(d.id) || inlineSender || d.created_by || "";
             const senderRole = roles.get(created_by) ?? roles.get(created_by.toLowerCase());
@@ -189,7 +191,8 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
             if (item.kind.toLowerCase() === "question") batch.questionAt = Math.min(batch.questionAt ?? Number.POSITIVE_INFINITY, now);
           }
         }
-        const dueBatches = [...plannerBatches].filter(([, batch]) => now >= plannerBatchDueAt(batch, plannerCollectSec));
+        const dueBatches = [...plannerBatches].filter(([, batch]) =>
+          [...batch.items.values()].some(item => item.kind.toLowerCase() === "ask") || now >= plannerBatchDueAt(batch, plannerCollectSec));
         const plannerSent = await Promise.all(dueBatches.map(async ([worker, batch]) => {
           const list = [...batch.items.values()];
           const latest = Math.max(...list.map((item) => item.id));
