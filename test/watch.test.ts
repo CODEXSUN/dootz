@@ -221,3 +221,21 @@ test("relay waits for a planner batch and sends only one wake while workers keep
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("a long direct message is printed whole, because printing marks it as read", async () => {
+  const body = "x".repeat(6_000) + " END";
+  const printed: string[] = [];
+  let given = false;
+  const done = await watchPlanner({
+    planner: "cdz", collectSec: 0, maxHours: 0.01, statePath: join(tmpdir(), `watch-long-${process.pid}.json`),
+    api: (async (_method: string, path: string) => {
+      if (path.startsWith("/me/inbox?peek")) { const messages = given ? [] : [{ id: 1, worker: "cdz", thread: null, kind: "nudge", body, created_by: "zley", sender_role: "planner" }]; given = true; return { messages }; }
+      if (path === "/board") return { workers: [], open: [] };
+      if (path === "/worker-health") return [];
+      return { confirmed: 1 };
+    }) as never,
+    print: async (text: string) => { printed.push(text); },
+  });
+  assert.equal(done, true);
+  assert.match(printed.join(""), / END$/);
+});

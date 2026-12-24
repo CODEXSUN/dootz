@@ -76,7 +76,8 @@ function saveSeen(path: string, planner: string, seen: Set<string>) {
 
 function printBody(item: WatchItem, planner: string) {
   if (!item.fullText) return "";
-  const limit = 4_000;
+  // A direct message has no thread to read it again, and it is marked as read: never cut it.
+  const limit = item.thread ? 4_000 : Number.POSITIVE_INFINITY;
   const body = item.body.slice(0, limit);
   const more = item.body.length > limit ? `\n[Report or question continues. Run: dootz ${planner} thread ${item.thread ?? ""}]` : "";
   return `\n${body}${more}`;
@@ -169,14 +170,14 @@ export async function watchPlanner(options: {
       for (const message of eligible) {
         const id = Number(message.thread_id ?? String(message.thread ?? "").replace(/^T/i, ""));
         const thread = details.get(message.thread ?? `T${id}`);
-        const isReportOrQuestion = ["report", "question"].includes(message.kind.toLowerCase());
+        const printsFullText = ["report", "question", "nudge"].includes(message.kind.toLowerCase());
         added = addItem(`delivery:${message.id}`, {
           kind: message.kind,
           thread: message.thread ?? (id > 0 ? `T${id}` : null),
           worker: thread?.worker ?? message.created_by ?? message.worker ?? "",
           title: thread?.title ?? (id > 0 ? `T${id}` : safeText(message.body).slice(0, 100)),
           body: message.body,
-          fullText: isReportOrQuestion,
+          fullText: printsFullText,
           deliveryId: message.id,
         }) || added;
       }
