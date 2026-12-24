@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { removeMovedLegacyKeys, windowsSystemTool } from "../src/config.ts";
 
 const cliPath = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 function cli(home: string, args: string[], extra: NodeJS.ProcessEnv = {}) {
@@ -30,27 +31,28 @@ function checkKey(home: string, kind: "worker" | "lead" | "relay", name: string,
 }
 function cleanup(home: string) {
   if (process.platform === "win32" && existsSync(home)) {
-    try { execFileSync("icacls.exe", [home, "/reset", "/t", "/c"], { encoding: "utf8", windowsHide: true }); } catch { /* temporary folder cleanup still gets a chance */ }
+    try { execFileSync(windowsSystemTool("icacls.exe"), [home, "/reset", "/t", "/c"], { encoding: "utf8", windowsHide: true }); } catch { /* temporary folder cleanup still gets a chance */ }
   }
   rmSync(home, { recursive: true, force: true });
 }
 test("legacy keys keep working with one warning, then move idempotently without printing secrets", () => {
   const home = mkdtempSync(join(tmpdir(), "dootz-keys-legacy-")); const secret = "invented-co1-secret-9172";
-  writeFileSync(join(home, "config.json"), JSON.stringify({ url: "http://127.0.0.1:5500", custom_setting: "keep", tokens: { co1: secret, co2: "invented-co2-secret-3178" }, relay_token: "invented-relay-secret-4120", lead_token: "invented-lead-secret-5811" }));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ url: "http://127.0.0.1:5500", custom_setting: "keep", tokens: { co1: secret, co2: "invented-co2-secret-3178", dev_2: "invented-under-secret-8217" }, relay_token: "invented-relay-secret-4120", lead_token: "invented-lead-secret-5811" }));
   try {
     assert.equal(checkKey(home, "worker", "co1", secret).status, 0);
     const old = cli(home, ["status"]);
     assert.equal(old.status, 0, old.stderr); assert.equal(old.stderr.trim().split("\n").length, 1); assert.match(old.stderr, /run 'dootz keys move'/);
-    assert.match(old.stdout, /relay: token set/); assert.match(old.stdout, /workers: co1, co2/);
-    assert.doesNotMatch(`${old.stdout}\n${old.stderr}`, /invented-(?:co1|co2|relay|lead)-secret/);
+    assert.match(old.stdout, /relay: token set/); assert.match(old.stdout, /workers: co1, co2, dev_2/);
+    assert.doesNotMatch(`${old.stdout}\n${old.stderr}`, /invented-(?:co1|co2|relay|lead)-secret|invented-under-secret/);
 
     const moved = cli(home, ["keys", "move"]);
-    assert.equal(moved.status, 0, moved.stderr); assert.match(moved.stdout, /co1, co2, _relay, _lead/);
+    assert.equal(moved.status, 0, moved.stderr); assert.match(moved.stdout, /_lead, _relay, co1, co2, dev_2/);
     assert.equal((moved.stderr.match(/keys are still in config\.json/g) ?? []).length, 1);
-    assert.doesNotMatch(`${moved.stdout}\n${moved.stderr}`, /invented-(?:co1|co2|relay|lead)-secret/);
+    assert.doesNotMatch(`${moved.stdout}\n${moved.stderr}`, /invented-(?:co1|co2|relay|lead)-secret|invented-under-secret/);
     const config = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
     assert.equal(config.custom_setting, "keep"); assert.equal(config.tokens, undefined); assert.equal(config.relay_token, undefined); assert.equal(config.lead_token, undefined);
     assert.equal(readFileSync(join(home, "keys", "co1.key"), "utf8"), `${secret}\n`);
+    assert.equal(readFileSync(join(home, "keys", "dev_2.key"), "utf8"), "invented-under-secret-8217\n");
     const repeated = cli(home, ["keys", "move"]); assert.equal(repeated.status, 0); assert.match(repeated.stdout, /No legacy keys/); assert.equal(repeated.stderr, "");
   } finally { cleanup(home); }
 });
@@ -67,15 +69,37 @@ test("a partial key migration can finish on a second run", () => {
     assert.equal(readFileSync(join(home, "keys", "co1.key"), "utf8"), "invented-old-one\n");
     assert.doesNotMatch(`${interrupted.stdout}\n${interrupted.stderr}`, /invented-old/);
 
-    const sid = execFileSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).match(/\bS-\d-\d+(?:-\d+)+\b/)?.[0];
+    const sid = execFileSync(windowsSystemTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).match(/\bS-\d-\d+(?:-\d+)+\b/)?.[0];
     assert.ok(sid);
-    execFileSync("icacls.exe", [join(home, "keys", "co2.key"), "/grant:r", `*${sid}:(F)`], { encoding: "utf8", windowsHide: true });
+    execFileSync(windowsSystemTool("icacls.exe"), [join(home, "keys", "co2.key"), "/grant:r", `*${sid}:(F)`], { encoding: "utf8", windowsHide: true });
     rmSync(join(home, "keys", "co2.key"));
-    const newer = saveKey(home, "co2", "invented-newer-two"); assert.equal(newer.status, 0, newer.stderr);
+    const newer = saveKey(home, "co2", "invented-old-two"); assert.equal(newer.status, 0, newer.stderr);
     const resumed = cli(home, ["keys", "move"]);
     assert.equal(resumed.status, 0, resumed.stderr); assert.equal(JSON.parse(readFileSync(config, "utf8")).tokens, undefined);
-    assert.equal(readFileSync(join(home, "keys", "co2.key"), "utf8"), "invented-newer-two\n");
-    assert.doesNotMatch(`${resumed.stdout}\n${resumed.stderr}`, /invented-(?:old|newer)/);
+    assert.equal(readFileSync(join(home, "keys", "co2.key"), "utf8"), "invented-old-two\n");
+    assert.doesNotMatch(`${resumed.stdout}\n${resumed.stderr}`, /invented-old/);
+  } finally { cleanup(home); }
+});
+
+test("migration preserves a changed or newly joined legacy key during final cleanup", () => {
+  const snapshot = { tokens: { co1: "invented-initial-co1" }, relay_token: "invented-initial-relay" };
+  const latest = { tokens: { co1: "invented-joined-co1", co2: "invented-new-co2" }, relay_token: "invented-initial-relay", lead_token: "invented-new-lead" };
+  const result = removeMovedLegacyKeys(snapshot, latest, (name) => name === "co1" ? "invented-initial-co1" : name === "_relay" ? "invented-initial-relay" : undefined);
+  assert.deepEqual(result.config.tokens, latest.tokens);
+  assert.equal(result.config.relay_token, undefined);
+  assert.equal(result.config.lead_token, latest.lead_token);
+  assert.deepEqual(result.remainingNames, ["_lead", "co1", "co2"]);
+});
+
+test("a conflicting key file is kept and the worker name is printed without either key", () => {
+  const home = mkdtempSync(join(tmpdir(), "dootz-keys-conflict-"));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ tokens: { co8: "invented-config-co8" } }));
+  try {
+    const key = saveKey(home, "co8", "invented-file-co8"); assert.equal(key.status, 0, key.stderr);
+    const moved = cli(home, ["keys", "move"]);
+    assert.equal(moved.status, 0, moved.stderr); assert.match(moved.stdout, /Kept config\.json keys for: co8/);
+    assert.equal(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).tokens.co8, "invented-config-co8");
+    assert.doesNotMatch(`${moved.stdout}\n${moved.stderr}`, /invented-(?:config|file)-co8/);
   } finally { cleanup(home); }
 });
 
@@ -94,6 +118,8 @@ test("worker, lead, and relay accessors read only their named key files; output 
     assert.doesNotMatch(`${cli(home, ["status"]).stdout}\n${cli(home, ["status"]).stderr}`, /invented-(?:worker-one|worker-two|lead-key|relay-key)/);
     const badName = saveKey(home, "../co2", "invented-path-key");
     assert.notEqual(badName.status, 0); assert.doesNotMatch(`${badName.stdout}\n${badName.stderr}`, /invented-path-key/);
+    const badReserved = saveKey(home, "_other", "invented-reserved-key");
+    assert.notEqual(badReserved.status, 0); assert.doesNotMatch(`${badReserved.stdout}\n${badReserved.stderr}`, /invented-reserved-key/);
   } finally { cleanup(home); }
 });
 
@@ -116,18 +142,18 @@ test("worker, lead, and relay commands use their own key files", async () => {
   writeFileSync(join(home, "config.json"), JSON.stringify({ url }));
   writeFileSync(join(sessionDir, `rollout-2026-12-24T10-00-00-${chat}.jsonl`), [
     JSON.stringify({ type: "session_meta", payload: { id: chat, cwd: "C:\\workspace" } }),
-    JSON.stringify({ type: "response_item", payload: { role: "user", content: [{ type: "input_text", text: `You are co5. Run dootz join co5 ${code}` }] } }),
+    JSON.stringify({ type: "response_item", payload: { role: "user", content: [{ type: "input_text", text: `You are dev_2. Run dootz join dev_2 ${code}` }] } }),
   ].join("\n"));
   try {
-    const result = await cliAsync(home, ["join", "co5", code], { CODEX_HOME: codexHome, CODITZ_URL: url });
-    assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /joined coditz as co5/);
+    const result = await cliAsync(home, ["join", "dev_2", code], { CODEX_HOME: codexHome, CODITZ_URL: url });
+    assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /joined coditz as dev_2/);
     assert.deepEqual(calls.map((item) => item.path), ["/join"]);
-    assert.equal(readFileSync(join(home, "keys", "co5.key"), "utf8"), `${secret}\n`);
+    assert.equal(readFileSync(join(home, "keys", "dev_2.key"), "utf8"), `${secret}\n`);
     assert.equal(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).tokens, undefined);
     assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /invented-bound-worker-key/);
 
     const other = saveKey(home, "co6", "invented-other-worker-key"); assert.equal(other.status, 0, other.stderr);
-    const worker = await cliAsync(home, ["co5", "me"], { CODEX_HOME: codexHome, CODITZ_URL: url });
+    const worker = await cliAsync(home, ["dev_2", "me"], { CODEX_HOME: codexHome, CODITZ_URL: url });
     assert.equal(worker.status, 0, worker.stderr);
     assert.equal(calls.at(-1)?.authorization, `Bearer ${secret}`);
     assert.doesNotMatch(`${worker.stdout}\n${worker.stderr}`, /invented-other-worker-key/);
@@ -158,8 +184,8 @@ test("concurrent key saves preserve distinct workers and new files have the requ
     assert.equal(readFileSync(join(home, "keys", "co3.key"), "utf8"), "invented-parallel-three\n");
     assert.equal(readFileSync(join(home, "keys", "co4.key"), "utf8"), "invented-parallel-four\n");
 
-    const acl = execFileSync("icacls.exe", [join(home, "keys", "co3.key")], { encoding: "utf8" });
-    const identity = execFileSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).match(/^"([^"]+)"/)?.[1];
+    const acl = execFileSync(windowsSystemTool("icacls.exe"), [join(home, "keys", "co3.key")], { encoding: "utf8" });
+    const identity = execFileSync(windowsSystemTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).match(/^"([^"]+)"/)?.[1];
     assert.ok(identity && acl.toLowerCase().includes(identity.toLowerCase())); assert.match(acl, /S-1-5-18|NT AUTHORITY\\SYSTEM/i); assert.match(acl, /S-1-5-32-544|BUILTIN\\Administrators/i);
     assert.doesNotMatch(acl, /Everyone|Authenticated Users|BUILTIN\\Users|LogonSessionId/i);
   } finally { cleanup(home); }

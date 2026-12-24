@@ -14,6 +14,7 @@ export type Config = { url: string };
 type LegacyConfig = { url?: string; tokens?: Record<string, string>; relay_token?: string; lead_token?: string; [setting: string]: unknown };
 let warnedLegacy = false;
 let userSid: string | null = null;
+const MOVE_PASSES = 3;
 
 const readJson = (): LegacyConfig => {
   if (!existsSync(FILE)) return {};
@@ -24,16 +25,22 @@ const legacyNames = (saved: LegacyConfig) => Object.keys(saved.tokens ?? {}).fil
 const hasLegacy = (saved: LegacyConfig) => legacyNames(saved).length > 0 || Boolean(saved.relay_token) || Boolean(saved.lead_token);
 
 export function validateKeyName(name: string, reserved = false) {
-  if ((reserved && (name === "_relay" || name === "_lead")) || (/^[a-zA-Z0-9-]+$/.test(name) && !/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name))) return name;
-  throw new Error("Key name must contain only letters, digits, and hyphens.");
+  if ((reserved && (name === "_relay" || name === "_lead")) || (/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name) && !/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name))) return name;
+  throw new Error("Key name must start with a letter or digit and contain only letters, digits, underscores, or hyphens.");
 }
 const keyPath = (name: string) => join(KEYS, `${validateKeyName(name, true)}.key`);
+
+export function windowsSystemTool(name: "whoami.exe" | "icacls.exe") {
+  const root = process.env.SystemRoot ?? process.env.SYSTEMROOT;
+  if (!root) throw new Error("Cannot find the Windows system tools folder.");
+  return join(root, "System32", name);
+}
 
 function currentUserSid() {
   if (userSid) return userSid;
   if (process.platform !== "win32") return null;
   try {
-    const output = execFileSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true });
+    const output = execFileSync(windowsSystemTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true });
     userSid = output.match(/\bS-\d-\d+(?:-\d+)+\b/)?.[0] ?? null;
   } catch { throw new Error("Cannot determine the current Windows user for key file permissions."); }
   if (!userSid) throw new Error("Cannot determine the current Windows user for key file permissions.");
@@ -48,8 +55,9 @@ function securePath(path: string, directory = false) {
   }
   const sid = currentUserSid()!;
   try {
-    execFileSync("icacls.exe", [path, "/reset"], { encoding: "utf8", windowsHide: true });
-    execFileSync("icacls.exe", [path, "/inheritance:r", "/grant:r", `*${sid}:(F)`, "*S-1-5-18:(F)", "*S-1-5-32-544:(F)"], { encoding: "utf8", windowsHide: true });
+    const icacls = windowsSystemTool("icacls.exe");
+    execFileSync(icacls, [path, "/reset"], { encoding: "utf8", windowsHide: true });
+    execFileSync(icacls, [path, "/inheritance:r", "/grant:r", `*${sid}:(F)`, "*S-1-5-18:(F)", "*S-1-5-32-544:(F)"], { encoding: "utf8", windowsHide: true });
   } catch { throw new Error(`Cannot secure permissions for ${directory ? "key folder" : "key file"}.`); }
 }
 
@@ -110,7 +118,7 @@ export function listWorkerKeys() {
     for (const file of readdirSync(KEYS)) {
       if (!file.endsWith(".key")) continue;
       const name = file.slice(0, -4);
-      if (name !== "_relay" && name !== "_lead" && /^[a-zA-Z0-9-]+$/.test(name)) names.add(name);
+      if (name !== "_relay" && name !== "_lead" && /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name) && !/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name)) names.add(name);
     }
   }
   for (const name of legacyNames(readJson())) {
@@ -119,8 +127,7 @@ export function listWorkerKeys() {
   return [...names].sort();
 }
 
-export function moveLegacyKeys() {
-  const saved = readJson();
+function legacyEntries(saved: LegacyConfig) {
   const entries: Array<[string, string]> = [];
   for (const [name, value] of Object.entries(saved.tokens ?? {})) {
     try { validateKeyName(name); } catch { throw new Error("A worker key in config.json has an invalid name; no legacy keys were removed."); }
@@ -128,29 +135,74 @@ export function moveLegacyKeys() {
   }
   if (saved.relay_token) entries.push(["_relay", saved.relay_token]);
   if (saved.lead_token) entries.push(["_lead", saved.lead_token]);
-  if (!entries.length) { console.log("No legacy keys to move."); return; }
+  return entries;
+}
 
-  for (const [name, value] of entries) {
-    // Existing files may be newer than the legacy copy after an interrupted move.
-    if (!storedKey(name)) saveKey(name, value);
-    else securePath(keyPath(name));
+/** Remove only values present in the read snapshot and verified in their per-name file. */
+export function removeMovedLegacyKeys(snapshot: LegacyConfig, latest: LegacyConfig, read: (name: string) => string | undefined) {
+  const next: LegacyConfig = { ...latest };
+  const tokens = { ...(latest.tokens ?? {}) };
+  const remaining = new Set<string>();
+  for (const [name, value] of Object.entries(latest.tokens ?? {})) {
+    const wasRead = snapshot.tokens?.[name] === value;
+    let fileValue: string | undefined;
+    try { validateKeyName(name); fileValue = read(name); } catch { remaining.add(name); continue; }
+    if (wasRead && typeof value === "string" && fileValue === value) delete tokens[name];
+    else remaining.add(name);
   }
-  for (const [name] of entries) {
-    if (!storedKey(name)) throw new Error("Key migration verification failed; config.json still contains the legacy keys.");
-  }
+  if (Object.keys(tokens).length) next.tokens = tokens;
+  else delete next.tokens;
 
-  const latest = readJson();
-  delete latest.tokens; delete latest.relay_token; delete latest.lead_token;
+  for (const [field, name] of [["relay_token", "_relay"], ["lead_token", "_lead"]] as const) {
+    const value = latest[field];
+    if (typeof value !== "string" || !value) { delete next[field]; continue; }
+    if (snapshot[field] === value && read(name) === value) delete next[field];
+    else remaining.add(name);
+  }
+  return { config: next, remainingNames: [...remaining].sort() };
+}
+
+function writeConfigFile(saved: LegacyConfig) {
   const temporary = `${FILE}.${process.pid}.${randomUUID()}.tmp`;
   try {
     mkdirSync(HOME, { recursive: true });
-    writeFileSync(temporary, `${JSON.stringify(latest, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+    writeFileSync(temporary, `${JSON.stringify(saved, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
     renameSync(temporary, FILE);
   } catch {
     try { unlinkSync(temporary); } catch { /* no temporary file remains */ }
-    throw new Error("Key files were verified, but config.json could not be updated. Run 'dootz keys move' again.");
+    throw new Error("config.json could not be updated; run 'dootz keys move' again.");
   }
-  console.log(`Moved keys for: ${entries.map(([name]) => name).join(", ")}`);
+}
+
+export function moveLegacyKeys() {
+  const movedValues = new Map<string, string>();
+  const movedNames = new Set<string>();
+  for (let pass = 0; pass < MOVE_PASSES; pass++) {
+    const snapshot = readJson();
+    const entries = legacyEntries(snapshot);
+    if (!entries.length) break;
+
+    for (const [name, value] of entries) {
+      const existing = storedKey(name);
+      if (existing === undefined || movedValues.get(name) === existing) {
+        saveKey(name, value);
+        movedValues.set(name, value);
+        movedNames.add(name);
+      } else {
+        securePath(keyPath(name));
+      }
+    }
+
+    const latest = readJson();
+    const reconciled = removeMovedLegacyKeys(snapshot, latest, storedKey);
+    if (JSON.stringify(reconciled.config) !== JSON.stringify(latest)) writeConfigFile(reconciled.config);
+    if (!legacyEntries(reconciled.config).length) break;
+  }
+
+  const remaining = legacyEntries(readJson()).map(([name]) => name);
+  if (movedNames.size) console.log(`Moved keys for: ${[...movedNames].sort().join(", ")}`);
+  if (remaining.length) console.log(`Kept config.json keys for: ${[...new Set(remaining)].sort().join(", ")}`);
+  if (!movedNames.size && !remaining.length) console.log("No legacy keys to move.");
 }
 
 export function loadConfig(): Config {
