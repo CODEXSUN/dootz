@@ -121,11 +121,19 @@ export async function idea(args: string[], token: string, cfg: Pick<Config, "url
     const updated = await guarded(() => api<Idea>("POST", `/ideas/${key}/status`, { version: current.version, status: "review" }));
     console.log(`Idea ${updated.id} sent to review.`); return;
   }
+  if (command === "link" || command === "unlink") {
+    const key = idOf(rest[0]); const rawTask = rest[1];
+    if (!rawTask || !/^T?\d+$/i.test(rawTask)) throw new Error(`usage: dootz <planner> idea ${command} <idea-id> T217`);
+    const number = rawTask.toUpperCase().startsWith("T") ? rawTask.toUpperCase() : `T${rawTask}`;
+    if (command === "link") await api("POST", `/ideas/${key}/links`, { task: number });
+    else await api("DELETE", `/ideas/${key}/links/${number}`);
+    console.log(`${command === "link" ? "Linked" : "Unlinked"} ${number} ${command === "link" ? "to" : "from"} idea ${decodeURIComponent(key)}.`); return;
+  }
   if (command === "comment") {
     const { flags, positional } = parseArgs(rest, ["reply"]); const key = idOf(positional[0]); const text = positional.slice(1).join(" ").trim();
     if (!text) throw new Error('usage: dootz <me> idea comment <id> "<text>" [--reply n]');
     const comment = await guarded(() => api<Json>("POST", `/ideas/${key}/comments`, { body: text, ...(flags.reply ? { parent_id: Number(flags.reply) } : {}) }));
     console.log(`Comment ${comment.id} added to idea ${comment.idea_id}.`); return;
   }
-  throw new Error("usage: dootz <me> idea list|show|new|edit|review|comment ...");
+  throw new Error("usage: dootz <me> idea list|show|new|edit|review|comment|link|unlink ...");
 }

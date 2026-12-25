@@ -1,5 +1,8 @@
 # Changelog: dootz
 
+## 1.0.4 (25 Dec 2026)
+- Add `idea link` / `idea unlink` and `lead post --idea` commands for the Ideas board.
+
 ## Next
 - Only the Codex window runs chats. A closed chat is opened there before a wake; with Codex closed the wake waits. dootz starts no app-server any more. Before, a wake after a restart locked the chat ("open in another app").
 - A turn that was cut off (running, but nobody holds the chat) counts as idle, so it can be woken again.
