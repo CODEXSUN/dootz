@@ -13,6 +13,7 @@ import { chatAskCommand } from "./chat-asks.ts";
 import { decideHelp, decisionAnswerNotice } from "./signals.ts";
 import { plannerMessages } from "./next.ts";
 import { stateCardCommand } from "./state-card.ts";
+import { todoCommand } from "./todos.ts";
 
 const HELP = `dootz - coditz messenger (Codex workers)
 
@@ -40,6 +41,9 @@ Worker (run inside your own Codex chat):
   dootz <worker> note <T#> <text>
   dootz <worker> raw <speaker> <text>  (planners: record the owner's exact words)
   dootz <planner> idea list|show|new|edit|review|comment ...  write and manage ideas
+  dootz <name> todos [--project p] [--mine]  list small todos
+  dootz <planner> todo add <project> "<text>" [--priority n] [--to worker] [--lane name]
+  dootz <name> todo R# <status> [note] | --to <worker> --priority n
   dootz <planner> watch [--collect 300] [--max-hours 8]  wait for planner work, then exit
   dootz <planner> ask A# [--save path] | asks | reply A# --last <id> <text|--file path>
   dootz <planner> propose A# --version <n> --note <text> --file <path> [--title <text>] [--summary <text>]
@@ -208,6 +212,8 @@ async function main(argv: string[]) {
     return;
   }
   if (action === "idea") { await ideaCommand(args, token, cfg, worker!); return; }
+  if (action === "todos") { await todoCommand([action, ...args], token, cfg, worker!); return; }
+  if (action === "todo") { await todoCommand(args, token, cfg, worker!); return; }
   if (["asks", "reply", "propose", "cannot", "say-chat"].includes(action ?? "") || (action === "ask" && /^A\d+$/i.test(args[0] ?? ""))) {
     await chatAskCommand({ name: worker, action: action!, args, api: (method, path, body) => call(cfg.url, token, method, path, body), text: textArg, print: console.log });
     return;
