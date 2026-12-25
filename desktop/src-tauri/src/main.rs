@@ -12,9 +12,14 @@ use tauri::Manager;
 struct Paths { dootz: PathBuf, coditz: PathBuf }
 
 fn paths() -> Paths {
-    let mut paths:Paths=serde_json::from_str(include_str!("../../settings.json")).expect("Check settings.json");
-    paths.dootz=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(paths.dootz);
-    paths
+    #[cfg(not(feature="fixture"))]
+    { serde_json::from_str(include_str!("../../settings.json")).expect("Check settings.json") }
+    #[cfg(feature="fixture")]
+    {
+        let home=PathBuf::from(std::env::var_os("DOOTZ_HOME").expect("test home required"));
+        assert!(home.starts_with(std::env::temp_dir()) && home.join("fixture-only").is_file());
+        Paths{dootz:PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),coditz:home.join("fake-coditz")}
+    }
 }
 fn node() -> Command {
     let mut cmd=Command::new("node.exe");

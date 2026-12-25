@@ -20,8 +20,8 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
     if(req.method==="POST")writes.push(req.url!);
     const data:Record<string,unknown> = {
       "/health":{ok:true,version:"1.2.3",queue:"1"},
-      "/board":{workers:[{name:"alex",role:"planner",chat_id:"invalid",thread:{number:"T1",title:"Task",body:"private-text"}},{name:"fern",role:"worker",state:"offline",chat_id:id},{name:"sky",role:"worker",state:"waiting",chat_id:id},{name:"lead",role:"planner",chat_id:id},{name:"junior",role:"junior_planner",chat_id:id},{name:"owner",role:"owner",chat_id:id}]},
-      "/me/summary":{items:[{thread:"T1",text:"private-text"}]},
+      "/board":{open:[{worker:"sky"}],workers:[{name:"alex",role:"planner",chat_id:"invalid",thread:{number:"T1",title:"Task",body:"private-text"}},{name:"fern",role:"worker",last_seen_at:new Date(Date.now()-13*3600000),state:"offline",chat_id:id},{name:"sky",role:"worker",state:"waiting",chat_id:id},{name:"lead",role:"planner",last_seen_at:new Date(Date.now()-11*3600000),chat_id:id},{name:"junior",role:"junior_planner",chat_id:id},{name:"owner",role:"owner",chat_id:id}]},
+      "/live":req.headers.authorization==="Bearer owner-live"?{needs_count:0,needs:[]}:{needs_count:6,needs:[{number:"T1",author:"alex",text:"private-text"},{number:"S13",author:"fern"}]},
       "/wakes":[{worker:"fern",status:"seen"},{worker:"sky",status:"open"},...Array(25).fill({worker:"alex",status:"busy",detail:"private-text"})],
       "/workers/lead/wake":{id:31,status:"open"},
       "/workers/junior/wake":{id:32,status:"open"},
@@ -40,6 +40,14 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
   const run = (...args:string[])=>promisify(execFile)(process.execPath,["src/cli.ts",...args],{env,timeout:6000});
   const snapshot = async()=>JSON.parse((await run("snapshot","--json")).stdout);
   t.after(()=>{server.close();server.closeAllConnections();rmSync(home,{recursive:true,force:true});});
+  await t.test("restart leaves an outside service alone",async()=>{
+    for(const part of ["api","web","all"]){
+      await assert.rejects(run("coditz","restart",part),/did not start coditz/);
+      assert.equal((await fetch(url+"/health")).ok,true);
+    }
+    await assert.rejects(run("coditz","restart","other"),/Use dootz coditz restart/);
+    assert.ok(server.listening);
+  });
   await t.test("a busy port blocks both services", async()=>{
     const port=(server.address() as {port:number}).port;
     await assert.rejects(services(home,port,0),{code:"EADDRINUSE"});
@@ -63,15 +71,17 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
     try{
       assert.ok((await fetch("http://127.0.0.1:"+web)).ok);
       assert.ok((await fetch("http://127.0.0.1:"+api+"/health")).ok);
-    }finally{started.stop();}
-    await assert.rejects(started.ended,/Coditz stopped/);
+    }finally{await started.stop();}
     assert.equal((await snapshot()).coditz.ok,true);
   });
   await t.test("safe fields, closed Codex, 20 wakes",async()=>{
     const s = await snapshot();
     assert.equal(s.coditz.webOk,true);
     assert.equal(s.codexOpen,false);
+    assert.equal(s.needsYou,6);
     assert.equal(s.people[0].state,"needs you");
+    assert.equal(s.people[1].needsYou,true);
+    assert.equal(s.people[2].needsYou,false);
     assert.equal(s.people[0].chatId,null);
     assert.equal(s.people[1].state,"offline");
     assert.equal(s.people[2].state,"waiting");
@@ -79,6 +89,18 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
     assert.equal(s.wakes[1].detail,"Waiting to send");
     assert.equal(s.wakes.length,20);
     assert.doesNotMatch(JSON.stringify(s),/private-text|hidden-key/);
+  });
+  await t.test("inactive after 12 hours except for active or assigned open work",async()=>{
+    const s=await snapshot();
+    assert.deepEqual(s.people.slice(0,4).map((p:{inactive:boolean})=>p.inactive),[false,true,false,false]);
+  });
+  await t.test("do not show planner needs as owner needs",async()=>{
+    writeFileSync(join(home,"keys","lead.key"),"fake-lead");
+    assert.equal((await snapshot()).needsYou,null);
+    writeFileSync(join(home,"keys","owner.key"),"owner-live");
+    const owner=await snapshot();
+    assert.equal(owner.needsYou,0);
+    assert.ok(owner.people.every((p:{needsYou:boolean})=>!p.needsYou));
   });
   await t.test("wake only a selected worker with an unchanged binding",async()=>{
     for(const name of ["alex","missing","../sky","owner"])await assert.rejects(run("desktop-wake",name,id));

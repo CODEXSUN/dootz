@@ -7,7 +7,8 @@
     "build": "tsc --noEmit && vite build",
     "exe": "pnpm build && cargo build --manifest-path src-tauri/Cargo.toml --release",
     "screens": "node screens.cjs",
-    "smoke": "node smoke.cjs"
+    "fixture": "pnpm build && cargo build --locked --release --features fixture --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target/fixture",
+    "smoke": "node smoke.cjs && node services-smoke.cjs"
   },
   "dependencies": {
     "@codexsun/ui": "1.0.7",

@@ -11,7 +11,8 @@ const http=require("node:http");
 
 async function main(){
   const home=fs.mkdtempSync(join(tmpdir(),"dootz-smoke-"));
-  const exe=join(__dirname,"src-tauri/target/release/dootz-desktop.exe");
+  const exe=join(__dirname,"src-tauri/target/fixture/release/dootz-desktop.exe");
+  fs.writeFileSync(join(home,"fixture-only"),"");
   fs.mkdirSync(join(home,"keys"));
   fs.mkdirSync(join(home,"desktop"));
   fs.writeFileSync(join(home,"keys/_relay.key"),"fake-only");
@@ -19,11 +20,11 @@ async function main(){
   fs.writeFileSync(choice,"tray");
   fs.writeFileSync(join(home,"keys/_lead.key"),"fake-lead");
   const writes=[], reads=[];
-  const workers=["ada","ben","lead","junior","owner"].map((name,i)=>({name,role:["worker","worker","planner","junior_planner","owner"][i],state:"offline",chat_id:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa"+i}));
+  const workers=["ada","ben","lead","junior","owner"].map((name,i)=>({name,last_seen_at:new Date().toISOString(),role:["worker","worker","planner","junior_planner","owner"][i],state:"offline",chat_id:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa"+i}));
   const api=http.createServer((req,res)=>{
     if(req.method==="POST")writes.push(req.url);
     else reads.push(req.url);
-    const data={"/workers/ada/wake":{id:9,status:"open"},"/wakes?worker=ada":[{worker:"ada",id:9,status:"seen"}],"/health":{ok:true,version:"test",queue:"1"},"/board":{workers},"/me/summary":{items:[]},"/wakes":[]};
+    const data={"/workers/ada/wake":{id:9,status:"open"},"/wakes?worker=ada":[{worker:"ada",id:9,status:"seen"}],"/health":{ok:true,version:"test",queue:"1"},"/board":{workers},"/live":{needs_count:0,needs:[]},"/wakes":[]};
     for(const name of ["lead","junior"]){
       data["/workers/"+name+"/wake"]={id:10,status:"open"};
       data["/wakes?worker="+name]=[{worker:name,id:10,status:"sent"}];

@@ -8,7 +8,8 @@ pub fn confirm(text:&str)->bool{
 // Windows owns this event until process exit. A second launch only signals Open.
 pub fn instance()->Option<usize>{
     unsafe{
-        let event=CreateEventW(std::ptr::null(),0,0,wide("Local\\com.codexsun.dootz.open").as_ptr());
+        let name=if cfg!(feature="fixture"){"Local\\com.codexsun.dootz.fixture"}else{"Local\\com.codexsun.dootz.open"};
+        let event=CreateEventW(std::ptr::null(),0,0,wide(name).as_ptr());
         if event.is_null(){return None}
         if GetLastError()==ERROR_ALREADY_EXISTS{SetEvent(event);return None}
         Some(event as usize)

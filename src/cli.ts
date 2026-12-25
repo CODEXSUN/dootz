@@ -22,6 +22,7 @@ Owner / relay:
   dootz keys move                   move legacy keys to per-name key files
   dootz relay [--once] [--dry]      wake idle workers, one line per chat
   dootz snapshot --json
+  dootz coditz restart [api|web|all]   restart only services started by the window
   dootz pause | resume | status
 
 Worker (run inside your own Codex chat):
@@ -112,9 +113,16 @@ async function main(argv: string[]) {
     console.log(JSON.stringify(await wakeWorker(rest[0]!,rest[1]!)));
     return;
   }
+  if ((cmd === "coditz" && rest[0] === "restart") || cmd === "desktop-recover") {
+    const { requestRestart } = await import("./desktop-services.ts");
+    if (rest.length>2) throw new Error("Use dootz coditz restart [api|web|all]");
+    const recover=cmd==="desktop-recover";
+    console.log(await requestRestart(recover?"recover":rest[1]??"all",recover));
+    return;
+  }
   if (cmd === "desktop-services") {
     const { runServices } = await import("./desktop-services.ts");
-    await runServices(rest[0]!);
+    await runServices(rest[0]!,Number(rest[1]??5500),Number(rest[2]??5000));
     return;
   }
   if (cmd === "desktop-stop") {
