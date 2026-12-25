@@ -118,3 +118,24 @@ test("the real relay follows the mode and survives a coditz restart", async () =
     assert.ok(slim.has("/wakes/next") && !slim.has("/deliveries/pending"), [...slim].join());
   } finally { s.closeAllConnections(); s.close(); }
 });
+
+test("a cut-off turn can be woken again; a running one stays busy", async () => {
+  const running = (quietSec: number) => () => ({ state: "running" as const, quietSec, lastAt: 1 });
+  const cut = setup({ chatState: running(60), chatOwner: () => "free" });
+  await cut.slim.round(0);
+  assert.equal(cut.sent.length, 1);
+  await cut.slim.report(false);
+  assert.equal((cut.posts.at(-1)![1] as { chats: { state: string }[] }).chats[0]!.state, "idle");
+  for (const o of [{ chatState: running(60), chatOwner: () => "held" as const }, { chatState: running(3), chatOwner: () => "free" as const }]) {
+    const t = setup(o);
+    await t.slim.round(0);
+    assert.equal(t.sent.length, 0);
+  }
+});
+
+test("a chat opened in the window needs no app-server", async () => {
+  const t = setup({ chatOwner: () => "free", deliver: async () => "queued; opened in the Codex window", serverReady: async () => false });
+  await t.slim.round(0);
+  await t.slim.report(false);
+  assert.equal((t.posts.at(-1)![1] as { app_server: string }).app_server, "off");
+});

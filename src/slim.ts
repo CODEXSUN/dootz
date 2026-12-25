@@ -15,21 +15,29 @@ export type SlimDeps = {
   log: (msg: string) => void;
 };
 
+/** A turn always holds its chat. "Running" with nobody holding it was cut off (app closed, helper stopped): it will not go on by itself. */
+export const cutOff = (chat: ChatState, owner: ChatOwner) => chat.state === "running" && owner === "free" && chat.quietSec >= 15;
+
 export function createSlim(d: SlimDeps) {
   let serverUsed = false; // the app-server is only needed for a chat nobody owns; until then "off" is normal
 
   async function carryOut(w: Wake): Promise<{ status: WakeResult; detail: string }> {
     if (w.tool !== "codex") return { status: "failed", detail: `tool '${w.tool}' has no adapter yet` };
     const chat = d.chatState(w.chat_id);
-    if (chat.state === "running") return { status: "busy", detail: "chat is busy" };
     if (chat.state === "unknown") return { status: "failed", detail: "chat not found on this computer" };
     const owner = d.chatOwner(w.chat_id);
+    if (chat.state === "running" && !cutOff(chat, owner)) return { status: "busy", detail: "chat is busy" };
     if (owner === "unknown") return { status: "failed", detail: "chat owner unknown: not touched" };
-    if (owner === "free") serverUsed = true;
-    try { return { status: "sent", detail: await d.deliver(w.chat_id, w.line, w.cwd) }; }
+    try {
+      const detail = await d.deliver(w.chat_id, w.line, w.cwd);
+      if (/^queued; resumed/.test(detail)) serverUsed = true; // the Codex app was closed: our app-server runs this chat
+      return { status: "sent", detail };
+    }
     catch (e) {
       const detail = (e as Error).message;
-      return { status: /^app-server (at .* is not reachable|did not start)/.test(detail) ? "server_down" : "failed", detail };
+      const down = /^app-server (at .* is not reachable|did not start)/.test(detail);
+      if (down) serverUsed = true;
+      return { status: down ? "server_down" : "failed", detail };
     }
   }
 
@@ -50,7 +58,7 @@ export function createSlim(d: SlimDeps) {
     async report(paused: boolean) {
       const chats = (await d.board()).workers.filter((w) => w.chat_id).map((w) => {
         const s = d.chatState(w.chat_id!), owner = d.chatOwner(w.chat_id!);
-        return { worker: w.name, state: s.state, quiet_sec: Math.max(0, s.quietSec), open_in: owner === "held" ? "window" : owner === "free" ? "none" : "unknown" };
+        return { worker: w.name, state: cutOff(s, owner) ? "idle" : s.state, quiet_sec: Math.max(0, s.quietSec), open_in: owner === "held" ? "window" : owner === "free" ? "none" : "unknown" };
       });
       const app_server = paused || !serverUsed ? "off" : (await d.serverReady()) ? "up" : "down";
       await d.api("POST", "/relay/chats", { app_server, chats });

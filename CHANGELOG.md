@@ -1,6 +1,8 @@
 # Changelog: dootz
 
 ## Next
+- Your Codex window comes first: a chat nobody holds is opened in the Codex app before a wake. Only when the app is closed, the relay runs the chat itself. Before, a wake after a restart locked the chat ("open in another app").
+- A turn that was cut off (running, but nobody holds the chat) counts as idle, so it can be woken again.
 - `dootz <planner> next` also shows the waiting messages, and keeps the full text in ~/.dootz/inbox/<name>-last.md. Before, a woken planner saw "Nothing is ready" and slept again.
 - `dootz <me> idea list|show|new|edit|review|comment`: write ideas from Markdown files. Never overwrites a change of somebody else.
 

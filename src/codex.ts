@@ -2,7 +2,7 @@
 import { execFile, spawn } from "node:child_process";
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -134,11 +134,46 @@ export async function ensureAppServer(): Promise<string> {
   throw new Error(`app-server did not start on ${remote}`);
 }
 
+const powershell = (command: string) => run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true, timeout: 20_000 });
+
+/** Is the Codex desktop app open? (Its program is called ChatGPT.exe, so the folder decides.) */
+export async function codexAppOpen(): Promise<boolean> {
+  if (process.platform !== "win32") return false;
+  const home = process.env.CODEX_HOME; // the app works on the normal folder; chats of another folder (tests) are not in it
+  if (home && resolve(home).toLowerCase() !== join(homedir(), ".codex").toLowerCase()) return false;
+  try {
+    const { stdout } = await powershell("@(Get-Process ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\\OpenAI.Codex_*' }).Count");
+    return Number(stdout.trim()) > 0;
+  } catch { return false; }
+}
+
+/** Ask the Codex app to load a chat: codex://threads/<id> is its documented link. */
+async function openChatLink(chatId: string): Promise<void> {
+  if (!/^[0-9a-f-]{36}$/i.test(chatId)) throw new Error("not a Codex chat id");
+  await powershell(`Start-Process 'codex://threads/${chatId}'`);
+}
+
+export type WindowDeps = { appOpen: () => Promise<boolean>; open: (chatId: string) => Promise<void>; ownerOf: (chatId: string) => ChatOwner; tries: number; pauseMs: number };
+const windowDeps: WindowDeps = { appOpen: codexAppOpen, open: openChatLink, ownerOf: chatOwner, tries: 20, pauseMs: 500 };
+
+/** The window comes first: with the Codex app open, let it load a chat nobody holds. If we took the chat ourselves,
+ *  the person would see "open in another app". Returns "closed" when the app is not running; throws when it did not take the chat. */
+export async function openInWindow(chatId: string, deps: Partial<WindowDeps> = {}): Promise<"held" | "closed"> {
+  const d = { ...windowDeps, ...deps };
+  if (!(await d.appOpen())) return "closed";
+  await d.open(chatId);
+  for (let i = 0; i < d.tries; i++) {
+    if (d.ownerOf(chatId) === "held") return "held";
+    await new Promise((r) => setTimeout(r, d.pauseMs));
+  }
+  throw new Error("Codex is open but did not load this chat. Open the chat once in Codex.");
+}
+
 /** Chats where our message is queued but the start failed: a later try must not queue it again. */
 const queuedNotStarted = new Set<string>();
 
 /** Wake a chat with one message. Open in the Codex window: queue only, the window starts it itself and stays the owner.
- *  Owned by nobody: queue, start it through the app-server and release it at once. */
+ *  Owned by nobody: the open Codex app loads it. Only when the app is closed, start it through the app-server and release it at once. */
 export async function deliverCodex(chatId: string, message: string, cwd: string): Promise<string> {
   const { exe, pre } = codexCommand();
   // Never --resume here: the CLI resume keeps our app-server as the chat writer ("open in another app").
@@ -159,6 +194,11 @@ export async function deliverCodex(chatId: string, message: string, cwd: string)
     await queue();
     queuedNotStarted.delete(chatId);
     return "queued; the Codex window runs it";
+  }
+  if ((await openInWindow(chatId)) === "held") { // before queueing: a chat that did not open gets no message
+    await queue();
+    queuedNotStarted.delete(chatId);
+    return "queued; opened in the Codex window";
   }
   await ensureAppServer(); // before queueing: with no server nothing may be left behind in the chat
   await queue();
