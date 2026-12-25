@@ -11,6 +11,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "desktop:install": "node desktop/install.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test test/"
   },
