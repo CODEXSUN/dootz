@@ -93,7 +93,7 @@ function App(){
     const people=s?.people.filter(p=>p.kind===kind)??[];
     return <section><h2>{title}<small>{people.length}</small></h2>
       {people.map(p=><div className="person-row" key={p.name+":"+p.chatId}><button className="person" disabled={!p.chatId} onClick={()=>p.chatId&&open(p.chatId)}
-        title={p.chatId?"Open chat · "+p.chat:"No chat linked"}>
+        title={[p.task?.title,p.chatId?"Open chat · "+p.chat:"No chat linked"].filter(Boolean).join(" · ")}>
         <i>{p.name.slice(0,2).toUpperCase()}</i><span className="who"><strong>{p.name}{p.needsYou&&p.state!=="needs you"&&<small data-state="needs you">Needs you</small>}</strong>
         <span>{p.task?<><b>{p.task.number}</b> {p.task.title}</>:"No task"}</span></span>
         <span className="badge" data-state={p.state}>{p.state}</span><time>{age(p.since)}</time></button>
@@ -116,11 +116,12 @@ function App(){
       <article><label>Codex</label><strong>{!s?"—":s.codexOpen?"Open":"Closed"}</strong></article>
       <article><label>Needs you</label><strong data-state={s?.needsYou?"needs you":""}>{s?.needsYou??"—"}</strong></article>
     </div>
-    <div className="groups">{group("Planners","planner")}{group("Workers","worker")}</div>
-    <section><h2>Last wakes</h2>
+    <div className="groups">{group("Planners","planner")}{group("Workers","worker")}
+    <section className="history"><h2>Last wakes</h2>
+    <div className="feed" tabIndex={0} role="region" aria-label="Recent wake history">
     {grouped(s?.wakes??[]).map((w,i)=><div className="wake" key={i}><time>{clock(w.time)}</time><strong>{w.name}</strong>
     <span data-state={w.result}>{w.detail} {w.count>1&&<b>×{w.count}</b>}</span></div>)}
-    {!s?.wakes.length&&<p>No recent wakes</p>}</section>
+    {!s?.wakes.length&&<p>No recent wakes</p>}</div></section></div>
     {local?.log.length?<details><summary>Relay log</summary>{local.log.map((line,i)=><div key={i}>{line}</div>)}</details>:null}
     <footer><button disabled={!!pending||(!local?.services&&!!(s?.coditz.ok||s?.coditz.webOk))} onClick={()=>action(local?.services?"stop_coditz":"start_coditz")}>
       {pending==="start_coditz"?"Starting coditz…":local?.services?"Stop coditz":"Start coditz"}</button>
