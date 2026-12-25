@@ -2,6 +2,8 @@
 
 ## 1.0.4 (25 Dec 2026)
 - Add `idea link` / `idea unlink` and `lead post --idea` commands for the Ideas board.
+- Add `todos` and `todo` commands to list, create, assign, prioritize, and update Coditz todos.
+- Resolve worker and lane names before sending writes; preserve version checks on updates.
 
 ## Next
 - Only the Codex window runs chats. A closed chat is opened there before a wake; with Codex closed the wake waits. dootz starts no app-server any more. Before, a wake after a restart locked the chat ("open in another app").
