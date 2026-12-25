@@ -3,7 +3,7 @@ import {createRoot} from "react-dom/client";
 import "@codexsun/ui/web/styles.css";
 import "./style.css";
 
-type Person={needsYou?:boolean;wakeDetail?:string;name:string;kind:string;role:string;state:string;task?:{number:string;title:string};chatId:string|null;chat:string;since:string|null};
+type Person={canWake:boolean;needsYou?:boolean;wakeDetail?:string;name:string;kind:string;role:string;state:string;task?:{number:string;title:string};chatId:string|null;chat:string;since:string|null};
 type Wake={name:string;time:string;result:string;detail:string};
 type Snapshot={desktop?:{visible:boolean;pid:number|null;services:boolean;ended:boolean;serviceError:boolean;log:string[]};time:string;relay:{running:boolean;paused:boolean;pid:number|null;since:string|null};coditz:{ok:boolean;webOk:boolean;version:string};codexOpen:boolean;people:Person[];wakes:Wake[];problems:string[];needsYou:number};
 declare global {interface Window {__TAURI__:{core:{invoke:<T>(name:string,args?:Record<string,unknown>)=>Promise<T>}}}}
@@ -97,7 +97,7 @@ function App(){
         <i>{p.name.slice(0,2).toUpperCase()}</i><span className="who"><strong>{p.name}{p.needsYou&&p.state!=="needs you"&&<small data-state="needs you">Needs you</small>}</strong>
         <span>{p.task?<><b>{p.task.number}</b> {p.task.title}</>:"No task"}</span></span>
         <span className="badge" data-state={p.state}>{p.state}</span><time>{age(p.since)}</time></button>
-        {p.role==="worker"&&<WakeButton person={p} disabled={stale||!s?.coditz.ok||!!pending}/>}
+        {p.canWake&&<WakeButton person={p} disabled={stale||!s?.coditz.ok||!!pending}/>}
       </div>)}
       {!people.length&&<p>{s?.coditz.ok?"No "+title.toLowerCase():"Waiting for coditz"}</p>}</section>
   }

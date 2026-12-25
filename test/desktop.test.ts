@@ -20,9 +20,13 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
     if(req.method==="POST")writes.push(req.url!);
     const data:Record<string,unknown> = {
       "/health":{ok:true,version:"1.2.3",queue:"1"},
-      "/board":{workers:[{name:"alex",role:"planner",chat_id:"invalid",thread:{number:"T1",title:"Task",body:"private-text"}},{name:"fern",role:"worker",state:"offline",chat_id:id},{name:"sky",role:"worker",state:"waiting",chat_id:id}]},
+      "/board":{workers:[{name:"alex",role:"planner",chat_id:"invalid",thread:{number:"T1",title:"Task",body:"private-text"}},{name:"fern",role:"worker",state:"offline",chat_id:id},{name:"sky",role:"worker",state:"waiting",chat_id:id},{name:"lead",role:"planner",chat_id:id},{name:"junior",role:"junior_planner",chat_id:id},{name:"owner",role:"owner",chat_id:id}]},
       "/me/summary":{items:[{thread:"T1",text:"private-text"}]},
       "/wakes":[{worker:"fern",status:"seen"},{worker:"sky",status:"open"},...Array(25).fill({worker:"alex",status:"busy",detail:"private-text"})],
+      "/workers/lead/wake":{id:31,status:"open"},
+      "/workers/junior/wake":{id:32,status:"open"},
+      "/wakes?worker=lead":[{worker:"lead",id:31,status:"sent"}],
+      "/wakes?worker=junior":[{worker:"junior",id:32,status:"seen"}],
       "/workers/fern/wake":{id:23,status:"open"},
       "/wakes?worker=fern":[{worker:"fern",id:23,status:"sent",detail:"private-text"}],
       "/wakes/next?wait=25":{wakes:[]}
@@ -77,12 +81,23 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
     assert.doesNotMatch(JSON.stringify(s),/private-text|hidden-key/);
   });
   await t.test("wake only a selected worker with an unchanged binding",async()=>{
-    for(const name of ["alex","missing","../sky"])await assert.rejects(run("desktop-wake",name,id));
+    for(const name of ["alex","missing","../sky","owner"])await assert.rejects(run("desktop-wake",name,id));
     await assert.rejects(run("desktop-wake","fern",id.replace("a","b")));
     assert.deepEqual(writes,[]);
     const response=await run("desktop-wake","fern",id);
     assert.deepEqual(JSON.parse(response.stdout),{name:"fern",detail:"Sent to the Codex window"});
     assert.deepEqual(writes,["/workers/fern/wake"]);
+  });
+  await t.test("planners and junior planners can be selected individually",async()=>{
+    const s=await snapshot();
+    assert.deepEqual(s.people.slice(-3).map((p:{canWake:boolean})=>p.canWake),[true,true,false]);
+    for (const [name,detail] of [["lead","Sent to the Codex window"],["junior","Worker checked in"]] as const){
+      const before=writes.length;
+      await assert.rejects(run("desktop-wake",name,id.replace("a","b")));
+      const response=await run("desktop-wake",name,id);
+      assert.deepEqual(JSON.parse(response.stdout),{name,detail});
+      assert.deepEqual(writes.slice(before),["/workers/"+name+"/wake"]);
+    }
   });
   await t.test("stale lock with an unrelated live PID, second start, pause and exit",async()=>{
     writeFileSync(join(home,"relay.lock"),JSON.stringify({pid:process.pid}));

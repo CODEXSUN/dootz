@@ -19,11 +19,15 @@ async function main(){
   fs.writeFileSync(choice,"tray");
   fs.writeFileSync(join(home,"keys/_lead.key"),"fake-lead");
   const writes=[], reads=[];
-  const workers=["ada","ben"].map((name,i)=>({name,role:"worker",state:"offline",chat_id:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa"+i}));
+  const workers=["ada","ben","lead","junior","owner"].map((name,i)=>({name,role:["worker","worker","planner","junior_planner","owner"][i],state:"offline",chat_id:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa"+i}));
   const api=http.createServer((req,res)=>{
     if(req.method==="POST")writes.push(req.url);
     else reads.push(req.url);
     const data={"/workers/ada/wake":{id:9,status:"open"},"/wakes?worker=ada":[{worker:"ada",id:9,status:"seen"}],"/health":{ok:true,version:"test",queue:"1"},"/board":{workers},"/me/summary":{items:[]},"/wakes":[]};
+    for(const name of ["lead","junior"]){
+      data["/workers/"+name+"/wake"]={id:10,status:"open"};
+      data["/wakes?worker="+name]=[{worker:name,id:10,status:"sent"}];
+    }
     setTimeout(()=>res.end(JSON.stringify(data[req.url]??{wakes:[]})),100);
   });
   api.listen(0,"127.0.0.1"); await once(api,"listening");
@@ -61,7 +65,21 @@ async function main(){
     assert.deepEqual(writes,["/workers/ada/wake"]);
     assert.deepEqual(reads.filter(x=>x.startsWith("/wakes?worker=")),["/wakes?worker=ada"]);
     assert.ok(await page.getByRole("button",{name:"Wake ben",exact:true}).isEnabled());
-    console.log("Cancel and one worker wake OK");
+    assert.equal(await page.getByRole("button",{name:"Wake owner",exact:true}).count(),0);
+    for(const name of ["lead","junior"]){
+      writes.length=0;reads.length=0;
+      await click("Wake "+name);
+      await click("Cancel");
+      assert.deepEqual(writes,[]);
+      await click("Wake "+name);
+      await click("Send wake");
+      const row=page.locator(".person-row").filter({has:page.getByRole("button",{name:"Wake "+name,exact:true})});
+      await row.getByText("Sent to the Codex window",{exact:true}).waitFor();
+      assert.deepEqual(writes,["/workers/"+name+"/wake"]);
+      assert.deepEqual(reads.filter(x=>x.startsWith("/wakes?worker=")),["/wakes?worker="+name]);
+    }
+    console.log("Isolated worker, planner and junior planner controls OK");
+    if(process.argv.includes("--bells-only"))return;
     await click("Start");
     await page.getByText("Running",{exact:true}).first().waitFor();
     assert.equal(snap().relay.running,true);

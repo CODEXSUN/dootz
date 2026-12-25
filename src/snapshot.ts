@@ -8,7 +8,7 @@ type Row = Record<string,unknown>;
 const rows = (v: unknown): Row[] => Array.isArray(v) ? v.filter(x=>x && typeof x==="object") : [];
 const date = (v:unknown) => typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : null;
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-import { wakeLabels as results } from "./desktop-worker.ts";
+import { canWake, wakeLabels as results } from "./desktop-worker.ts";
 
 export async function snapshot() {
   const {url} = loadConfig();
@@ -50,7 +50,7 @@ export async function snapshot() {
     const lastWake = rows(history).find(item=>item.worker===w.name);
     const wakeStatus = String(lastWake?.status);
     const wakeDetail = Object.hasOwn(results,wakeStatus) ? results[wakeStatus] : null;
-    return {name:clean(w.name),role,needsYou,wakeDetail,kind:["planner","junior_planner","supervisor","owner"].includes(role) ? "planner":"worker",
+    return {name:clean(w.name),role,canWake:canWake(role),needsYou,wakeDetail,kind:["planner","junior_planner","supervisor","owner"].includes(role) ? "planner":"worker",
       task:t ? {number:clean(t.number),title:clean(t.title)} : null,state,since:date(t?.updated_at ?? w.last_seen_at),
       chatId,chat:codexOpen && chatId && chatOwner(chatId)==="held" ? "window":"closed"};
   });

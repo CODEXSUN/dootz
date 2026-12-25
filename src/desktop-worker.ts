@@ -8,6 +8,10 @@ export const wakeLabels:Record<string,string> = {
   stopped:"Stopped", server_down:"Open Codex", attempted:"Wake requested"
 };
 
+export function canWake(role:unknown) {
+  return role==="worker" || role==="planner" || role==="junior_planner";
+}
+
 // The board is the only source of role and current binding. Never send to a changed row.
 export async function wakeWorker(name:string,chatId:string) {
   validateKeyName(name);
@@ -16,7 +20,7 @@ export async function wakeWorker(name:string,chatId:string) {
   const {url}=loadConfig();
   const board=await call<{workers:Json[]}>(url,key,"GET","/board",undefined,3000);
   const worker=board.workers.find(w=>w.name===name);
-  if (worker?.role!=="worker" || worker.chat_id!==chatId) throw new Error("Worker changed.");
+  if (!worker || !canWake(worker.role) || worker.chat_id!==chatId) throw new Error("Person or chat changed.");
   const target=encodeURIComponent(name);
   const wake=await call<Json|null>(url,key,"POST","/workers/"+target+"/wake",{},6000);
   if (!wake?.id) throw new Error("Wake not confirmed.");
