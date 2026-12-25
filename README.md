@@ -110,6 +110,8 @@ Without a lane, the command reads or saves the General card. A card has five lin
 
 ## Planner watch
 
+On Codex, run `wait` or `watch` in the active turn only. Never run either in the background and end the turn. After a wake, run `dootz <planner> next` to read the work.
+
 ```powershell
 dootz zley watch --collect 300 --max-hours 8
 ```

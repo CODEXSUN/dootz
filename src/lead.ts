@@ -201,7 +201,7 @@ export async function lead(args: string[], as?: { token: string; name: string })
       const chat = findChatByText(`You are ${name}`);
       if (!chat) { console.log(`${name}: no Codex chat with "You are ${name}" - paste its starter prompt first`); continue; }
       const jc = await api<{ code: string }>("POST", `/workers/${name}/join-code`);
-      await deliverCodex(chat.chatId, `Your join code is ${jc.code}. Run now: dootz join ${name} ${jc.code}  (if the sandbox blocks it, ask me to approve running it outside the sandbox). Then run: dootz ${name} next`, chat.cwd);
+      await deliverCodex(chat.chatId, `Your join code is ${jc.code}. Run now: dootz join ${name} ${jc.code}  (if the sandbox blocks it, ask me to approve running it outside the sandbox). Then run: dootz ${name} next. On Codex, keep wait and watch in the active turn. Never run them in the background.`, chat.cwd);
       const until = Date.now() + 150_000;
       let ok = false;
       while (!ok && Date.now() < until) {

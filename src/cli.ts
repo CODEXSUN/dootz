@@ -27,6 +27,7 @@ Worker (run inside your own Codex chat):
   dootz join <worker> <CODE>        bind this chat to <worker> (code from the join line)
   dootz <worker> me                 who am I, which chat is bound
   dootz <worker> wait [--max 300]   block until a message arrives, print it (then act, then wait again)
+                                   On Codex, never run wait or watch in the background. Keep the turn open.
   dootz <worker> next               my thread + prompt + recent messages
   dootz <worker> claim <T#>
   dootz <worker> ack <T#> <text>
