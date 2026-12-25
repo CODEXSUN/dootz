@@ -1,5 +1,8 @@
 # Changelog: dootz
 
+## 1.0.5 (25 Dec 2026)
+- Planner `post` accepts `--ask A#` to create a task linked to a chat question.
+
 ## 1.0.4 (25 Dec 2026)
 - Add `idea link` / `idea unlink` and `lead post --idea` commands for the Ideas board.
 - Add `todos` and `todo` commands to list, create, assign, prioritize, and update Coditz todos.

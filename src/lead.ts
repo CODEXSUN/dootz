@@ -48,7 +48,7 @@ export const LEAD_HELP = `Lead (sundar / zley) - one command per chore:
   dootz lead bind <worker...>                    find chat "You are <w>", send join code, wait until bound
   dootz lead ping [all|<worker...>]              round-trip check with timing
   dootz lead say <worker> <text|--file f>        nudge a worker (delivered to its chat)
-  dootz lead post --project p --title t --worker w --file prompt.md [--idea 31]
+  dootz lead post --project p --title t --worker w --file prompt.md [--idea 31 | --ask A33]
                                                  new prompt and thread, or create a task from an idea
   dootz lead post ... --warm                     also create worktree + install before delivery
   dootz lead gate <T#>                           run checks on the thread branch: green -> squash merge + close, red -> rework
@@ -249,7 +249,9 @@ export async function lead(args: string[], as?: { token: string; name: string })
       priority = Number(f.priority);
       if (!Number.isInteger(priority) || priority < 1 || priority > 5) throw new Error("--priority must be a whole number from 1 to 5");
     }
+    if ("ask" in f && !/^A[1-9]\d*$/i.test(f.ask)) throw new Error("--ask must be a chat question like A33");
     if (f.idea) {
+      if (f.ask) throw new Error("--ask cannot be combined with --idea");
       if (f.warm || f.hold) throw new Error("--warm and --hold cannot be combined with --idea");
       const body = readFileSync(f.file, "utf8");
       const task = await api<Json>("POST", `/ideas/${encodeURIComponent(f.idea)}/tasks`, {
@@ -285,6 +287,7 @@ export async function lead(args: string[], as?: { token: string; name: string })
       ...(after ? { after } : {}),
       ...(priority === undefined ? {} : { priority }),
       ...(f.hold ? { hold: true } : {}),
+      ...(f.ask ? { ask: f.ask.toUpperCase() } : {}),
     });
     const body = readFileSync(f.file, "utf8").replaceAll("{T}", String(t.number).slice(1)).replaceAll("{CODE}", code) + warm;
     await api("PATCH", `/prompts/${prompt.uuid}`, { body, status: "sent" });
