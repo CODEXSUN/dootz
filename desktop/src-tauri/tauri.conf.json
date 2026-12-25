@@ -1,0 +1,7 @@
+{
+ "productName":"dootz","version":"0.1.0","identifier":"com.codexsun.dootz",
+ "build":{"frontendDist":"../dist"},
+ "app":{"withGlobalTauri":true,"windows":[{"title":"dootz","width":900,"height":640,"minWidth":420,"minHeight":420}],
+ "security":{"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'","capabilities":[{"identifier":"main","windows":["main"],"permissions":[]}]}},
+ "bundle":{"active":false,"icon":["icons/icon.ico"]}
+}

@@ -1,0 +1,13 @@
+[package]
+name = "dootz-desktop"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "=2.8.0"
+
+[dependencies]
+tauri = { version = "=2.13.0", features = ["tray-icon","custom-protocol"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation","Win32_System_Threading","Win32_Security","Win32_UI_WindowsAndMessaging"] }
