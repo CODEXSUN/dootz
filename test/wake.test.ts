@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, existsSync, utimesSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -14,7 +12,7 @@ process.env.CODEX_EXE = join(root, "fake-codex.js");
 const calls = join(root, "calls.txt");
 writeFileSync(process.env.CODEX_EXE, `require("fs").appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(" ") + "\\n");`);
 const sent = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) : []);
-const { chatOwner, chatState, deliverCodex } = await import("../src/codex.ts");
+const { chatOwner, chatState, deliverCodex, DesktopUnavailable } = await import("../src/codex.ts");
 const { claimReminder, loadReminders, loadWakes, pruneReminders, saveReminders, saveWakes, shouldRemind, whyNotWake, WAKE_EVERY_MS } = await import("../src/wake.ts");
 
 let n = 0;
@@ -40,40 +38,6 @@ async function hold(id: string) {
   await new Promise((r) => p.stdout.once("data", r));
   return async () => { const gone = new Promise((r) => p.once("exit", r)); p.stdin.end("\n"); await gone; };
 }
-/** Fake app-server: /readyz plus a tiny WebSocket. */
-async function appServer(answer: "ok" | "error" | "silent") {
-  const seen: string[] = [];
-  let closed = 0;
-  const s: Server = createServer((_q, r) => r.end("ok"));
-  s.on("upgrade", (q, sock) => {
-    sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash("sha1").update(`${q.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64")}\r\n\r\n`);
-    const send = (o: unknown) => { const b = Buffer.from(JSON.stringify(o)); sock.write(Buffer.concat([Buffer.from([0x81, b.length]), b])); };
-    let buf = Buffer.alloc(0);
-    sock.on("error", () => {});
-    sock.on("close", () => { closed++; });
-    sock.on("data", (d: Buffer) => {
-      buf = Buffer.concat([buf, d]);
-      while (buf.length >= 6) {
-        let len = buf[1]! & 127, at = 2;
-        if (len === 126) { len = buf.readUInt16BE(2); at = 4; }
-        if (buf.length < at + 4 + len) return;
-        const mask = buf.subarray(at, at + 4), body = Buffer.from(buf.subarray(at + 4, at + 4 + len)).map((x, i) => x ^ mask[i % 4]!);
-        const op = buf[0]! & 15;
-        buf = buf.subarray(at + 4 + len);
-        if (op === 8) { sock.end(Buffer.from([0x88, 0])); return; }
-        const m = JSON.parse(Buffer.from(body).toString("utf8")) as { id?: number; method: string };
-        seen.push(m.method);
-        if (m.id === 1) send({ id: 1, result: {} });
-        if (m.id === 2 && answer !== "silent") send(answer === "ok" ? { id: 2, result: { thread: { status: { type: "active" } } } } : { id: 2, error: { message: "no such thread" } });
-      }
-    });
-  });
-  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
-  process.env.CODEX_REMOTE = `ws://127.0.0.1:${(s.address() as { port: number }).port}`;
-  return { seen, closed: () => closed, stop: () => new Promise((r) => { s.close(r); s.closeAllConnections(); }) };
-}
-const noServer = () => { process.env.CODEX_REMOTE = "ws://codex.invalid:1"; }; // not loopback: ensureAppServer refuses at once
-
 test("quiet time comes from the last line, not from the file date", () => {
   const id = chatId(), now = Date.now();
   const f = session(id, [line("task_started", now - 60_000), line("agent_message", now - 5_000)]);
@@ -94,38 +58,34 @@ test("held chat: queued only, never resumed, no app-server needed", { skip: proc
   const release = await hold(id);
   try {
     assert.equal(chatOwner(id), "held");
-    noServer();
     const before = sent().length;
-    assert.match(await deliverCodex(id, "hello", root), /window runs it/);
+    assert.match(await deliverCodex(id, "hello", root, { appOpen: async () => true }), /window runs it/);
     assert.equal(sent().length, before + 1);
     assert.equal(sent().at(-1), `queue --thread ${id} --message hello`);
   } finally { await release(); }
   assert.equal(chatOwner(id), "free", "a lock file without a lock means nothing");
 });
 
-test("free chat: queued, resumed, connection closed", async () => {
-  const id = chatId(), srv = await appServer("ok"), before = sent().length;
-  assert.match(await deliverCodex(id, "hello", root), /resumed \(active\)/);
-  for (let i = 0; i < 40 && !srv.closed(); i++) await new Promise((r) => setTimeout(r, 25));
-  assert.deepEqual(srv.seen, ["initialize", "initialized", "thread/resume"]);
-  assert.equal(srv.closed(), 1);
-  assert.equal(sent().length, before + 1);
-  await srv.stop();
-});
-
-test("failed start: the line is queued once, also after more tries", async () => {
-  const id = chatId(), srv = await appServer("error"), before = sent().length;
-  for (let i = 0; i < 3; i++) await assert.rejects(deliverCodex(id, "hello", root), /not started: no such thread/);
-  for (let i = 0; i < 40 && srv.closed() < 3; i++) await new Promise((r) => setTimeout(r, 25));
-  assert.equal(sent().length, before + 1);
-  assert.equal(srv.closed(), 3);
-  await srv.stop();
-});
-
-test("app-server down: nothing is left behind in the chat", async () => {
-  noServer();
+test("closed Desktop never queues for a free or held chat", async () => {
   const before = sent().length;
-  await assert.rejects(deliverCodex(chatId(), "hello", root), /not reachable/);
+  for (const owner of ["held", "free"] as const) {
+    await assert.rejects(deliverCodex(chatId(), "hello", root, { appOpen: async () => false, ownerOf: () => owner }), /Waiting for Codex Desktop/);
+  }
+  assert.equal(sent().length, before);
+});
+
+test("Desktop loads the chat before one queue command", async () => {
+  const id = chatId();
+  let loaded = false;
+  const before = sent().length;
+  await deliverCodex(id, "wake", root, { appOpen: async () => true, open: async () => { loaded = true; }, ownerOf: () => loaded ? "held" : "free" });
+  assert.deepEqual(sent().slice(before), [`queue --thread ${id} --message wake`]);
+});
+
+test("losing the writer before queue leaves the wake pending", async () => {
+  const before = sent().length;
+  let checks = 0;
+  await assert.rejects(deliverCodex(chatId(), "wake", root, { appOpen: async () => true, ownerOf: () => ++checks === 1 ? "held" : "free" }), /Waiting for Desktop/);
   assert.equal(sent().length, before);
 });
 
@@ -181,4 +141,11 @@ test("reminder once per open period; question closes it, answer and a later stop
   assert.equal(claimReminder("co1:T12", "claimed", stopped, "held", afterRestart, now + 120_000), true, "a new task gets one reminder");
   assert.equal(claimReminder("co2:T11", "working", { ...stopped, state: "unknown" }, "held", afterRestart, now), false);
   assert.equal(claimReminder("co3:T11", "working", stopped, "unknown", afterRestart, now), false);
+});
+
+test("app open but the chat cannot load: one failure, not a wait that opens the window again and again", async () => {
+  let asked = 0;
+  const e = await deliverCodex("00000000-0000-4000-8000-000000000009", "line", "", { appOpen: async () => true, open: async () => { asked++; }, ownerOf: () => "free", tries: 2, pauseMs: 1 }).catch((x: Error) => x);
+  assert.ok(e instanceof Error && !(e instanceof DesktopUnavailable));
+  assert.equal(asked, 1);
 });

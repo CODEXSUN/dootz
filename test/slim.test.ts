@@ -1,3 +1,4 @@
+import { DesktopUnavailable } from "../src/codex.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -14,7 +15,7 @@ function setup(o: Partial<SlimDeps> & { wakes?: Wake[] } = {}) {
     api: (async (method: string, path: string, body?: unknown) => { if (method === "GET") return { wakes: o.wakes ?? [w(1)] }; posts.push([path, body]); return {}; }) as SlimDeps["api"],
     board: async () => ({ workers: [{ name: "co1", chat_id: "chat-co1" }, { name: "co2", chat_id: null }] }),
     chatState: () => ({ state: "idle", quietSec: 100, lastAt: 1 }), chatOwner: () => "held",
-    deliver: async (_c, line) => { sent.push(line); return "queued"; }, serverReady: async () => true, log: () => {}, ...o });
+    deliver: async (_c, line) => { sent.push(line); return "queued"; }, log: () => {}, ...o });
   return { slim, posts, sent };
 }
 
@@ -46,17 +47,10 @@ test("a failure is answered once and never tried again; one bad chat does not st
   assert.deepEqual(t.posts.map((p) => (p[1] as { status: string }).status).sort(), ["failed", "sent"]);
 });
 
-test("app-server: off until needed, then up or down; server_down is answered", async () => {
-  let up = false;
-  const t = setup({ chatOwner: () => "free", serverReady: async () => up, deliver: async () => { throw new Error("app-server did not start on ws://127.0.0.1:4599"); } });
-  const state = async (paused = false) => { await t.slim.report(paused); return (t.posts.at(-1)![1] as { app_server: string }).app_server; };
-  assert.equal(await state(), "off");
+test("closed Desktop keeps the wake pending", async () => {
+  const t = setup({ deliver: async () => { throw new DesktopUnavailable("closed"); } });
   await t.slim.round(0);
-  assert.equal((t.posts.at(-1)![1] as { status: string }).status, "server_down");
-  assert.equal(await state(), "down");
-  assert.equal(await state(true), "off");
-  up = true;
-  assert.equal(await state(), "up");
+  assert.equal((t.posts.at(-1)![1] as { status: string }).status, "busy");
 });
 
 test("chat report: only bound chats, no negative time", async () => {
@@ -134,7 +128,7 @@ test("a cut-off turn can be woken again; a running one stays busy", async () => 
 });
 
 test("a chat opened in the window needs no app-server", async () => {
-  const t = setup({ chatOwner: () => "free", deliver: async () => "queued; opened in the Codex window", serverReady: async () => false });
+  const t = setup({ chatOwner: () => "free", deliver: async () => "queued; opened in the Codex window" });
   await t.slim.round(0);
   await t.slim.report(false);
   assert.equal((t.posts.at(-1)![1] as { app_server: string }).app_server, "off");

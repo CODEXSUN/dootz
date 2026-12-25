@@ -4,7 +4,7 @@
 // Every wake goes through wake() below and the one rule in wake.ts.
 // When coditz says queue "1", a planner decides every wake: then only slim.ts works and nothing here wakes by itself.
 import { call, NotReachable, type Json } from "./coditz.ts";
-import { chatOwner, chatState, deliverCodex, ready } from "./codex.ts";
+import { chatOwner, chatState, deliverCodex, DesktopUnavailable } from "./codex.ts";
 import { getLeadKey, getRelayKey, isPaused, loadConfig } from "./config.ts";
 import { createSlim } from "./slim.ts";
 import { plannerNeedsMessage, type PendingDelivery } from "./watch.ts";
@@ -32,7 +32,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
   // The relay uses its own key for deliveries; board reads need the owner's key when configured.
   const boardToken = getLeadKey() ?? token;
   const board = () => call<{ workers: BoardWorker[] }>(cfg.url, boardToken, "GET", "/board");
-  const slim = createSlim({ api: (method, path, body) => call(cfg.url, token, method, path, body), board, chatState, chatOwner, deliver: deliverCodex, serverReady: () => ready(), log });
+  const slim = createSlim({ api: (method, path, body) => call(cfg.url, token, method, path, body), board, chatState, chatOwner, deliver: deliverCodex, log });
 
   // The mode comes from coditz and may change while we run. Not reachable: keep the last one. Unknown at start: nobody is woken.
   let mode: string | null = null;
@@ -85,11 +85,22 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
     const now = Date.now();
     const last = wakes.get(worker);
     if (whyNotWake({ kind, newest, chat: chatState(chatId, now), owner: chatOwner(chatId), last, now })) return false;
-    // Remembered before sending: a failed wake also counts, so nothing is tried in a loop.
+    // Reserve before sending. Undo only a confirmed pre-queue failure.
     wakes.set(worker, { at: now, newest: Math.max(newest, last?.newest ?? 0) });
     saveWakes(wakes);
     try { log(`wake -> ${worker} (${kind}): ${await deliverCodex(chatId, line, cwd)}`); }
-    catch (err) { log(`wake ${worker} FAILED (${kind}): ${(err as Error).message}`); }
+    catch (err) {
+      if (err instanceof DesktopUnavailable) {
+        if (wakes.get(worker)?.at === now) {
+          if (last) wakes.set(worker, last);
+          else wakes.delete(worker);
+          saveWakes(wakes);
+        }
+        logOnce(err.message);
+        return false;
+      }
+      log(`wake ${worker} FAILED (${kind}): ${(err as Error).message}`);
+    }
     return true;
   }
 
@@ -113,6 +124,7 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
       if (!w.chat_id || !t || !["claimed", "working"].includes(String(t.status))) continue;
       const now = Date.now(), task = `${w.name}:${String(t.number)}`;
       const state = chatState(w.chat_id, now);
+      const priorWake = wakes.get(w.name), priorReminder = reminders.get(task);
       if (!claimReminder(task, String(t.status), state, chatOwner(w.chat_id), reminders, now, wakes.get(w.name))) continue;
       // Record before delivery so even a relay restart or uncertain delivery cannot send a second reminder.
       saveReminders(reminders);
@@ -120,7 +132,21 @@ export async function relay(opts: { once: boolean; dry: boolean; intervalSec: nu
       wakes.set(w.name, { at: now, newest: wakes.get(w.name)?.newest ?? 0 });
       saveWakes(wakes);
       try { log(`reminder -> ${w.name} (${String(t.number)}): ${await deliverCodex(w.chat_id, `[dootz] ${String(t.number)} is still open. Finish it and report, or ask your question in coditz.`, process.cwd())}`); }
-      catch (error) { log(`reminder ${w.name} (${String(t.number)}) failed (${errorMessage(error)})`); }
+      catch (error) {
+        if (error instanceof DesktopUnavailable) {
+          if (priorReminder) reminders.set(task, priorReminder);
+          else reminders.delete(task);
+          saveReminders(reminders);
+          if (wakes.get(w.name)?.at === now) {
+            if (priorWake) wakes.set(w.name, priorWake);
+            else wakes.delete(w.name);
+            saveWakes(wakes);
+          }
+          logOnce(error.message);
+          continue;
+        }
+        log(`reminder ${w.name} (${String(t.number)}) failed (${errorMessage(error)})`);
+      }
     }
     })().catch((error) => { if (!noteCoditzFailure(error)) logOnce(`watchdog error: ${errorMessage(error)}`); });
   }, 30_000);

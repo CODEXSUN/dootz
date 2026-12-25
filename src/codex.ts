@@ -1,5 +1,5 @@
 // Codex adapter: find a chat by join code, see who owns it, wake it without taking it over.
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -109,31 +109,6 @@ export function codexCommand(): { exe: string; pre: string[] } {
   throw new Error("Codex CLI not found. Set CODEX_EXE.");
 }
 
-export const codexRemote = () => process.env.CODEX_REMOTE ?? "ws://127.0.0.1:4599";
-
-export async function ready(remote = codexRemote()): Promise<boolean> {
-  const u = new URL(remote);
-  u.protocol = u.protocol === "wss:" ? "https:" : "http:";
-  u.pathname = "/readyz";
-  try { return (await fetch(u, { signal: AbortSignal.timeout(1_500) })).ok; } catch { return false; }
-}
-
-/** Make sure a local Codex app-server is listening (needed to resume chats). Loopback only. */
-export async function ensureAppServer(): Promise<string> {
-  const remote = codexRemote();
-  if (await ready(remote)) return "app-server ready";
-  const host = new URL(remote).hostname;
-  if (!["127.0.0.1", "localhost", "::1"].includes(host)) throw new Error(`app-server at ${remote} is not reachable`);
-  const { exe, pre } = codexCommand();
-  const child = spawn(exe, [...pre, "app-server", "--listen", remote], { windowsHide: true, stdio: "ignore", detached: true });
-  child.unref();
-  for (let i = 0; i < 40; i++) {
-    if (await ready(remote)) return `app-server started on ${remote}`;
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  throw new Error(`app-server did not start on ${remote}`);
-}
-
 const powershell = (command: string) => run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true, timeout: 20_000 });
 
 /** Is the Codex desktop app open? (Its program is called ChatGPT.exe, so the folder decides.) */
@@ -142,7 +117,7 @@ export async function codexAppOpen(): Promise<boolean> {
   const home = process.env.CODEX_HOME; // the app works on the normal folder; chats of another folder (tests) are not in it
   if (home && resolve(home).toLowerCase() !== join(homedir(), ".codex").toLowerCase()) return false;
   try {
-    const { stdout } = await powershell("@(Get-Process ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\\OpenAI.Codex_*' }).Count");
+    const { stdout } = await powershell("@(Get-Process ChatGPT -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\\OpenAI.Codex_*' }).Count");
     return Number(stdout.trim()) > 0;
   } catch { return false; }
 }
@@ -169,48 +144,30 @@ export async function openInWindow(chatId: string, deps: Partial<WindowDeps> = {
   throw new Error("Codex is open but did not load this chat. Open the chat once in Codex.");
 }
 
-/** Chats where our message is queued but the start failed: a later try must not queue it again. */
-const queuedNotStarted = new Set<string>();
+/** The Codex app is closed: the wake waits. A chat that the open app cannot load is a failure instead: trying again would make the window jump each time. */
+export class DesktopUnavailable extends Error {}
 
-/** Wake a chat with one message. Open in the Codex window: queue only, the window starts it itself and stays the owner.
- *  Owned by nobody: the open Codex app loads it. Only when the app is closed, start it through the app-server and release it at once. */
-export async function deliverCodex(chatId: string, message: string, cwd: string): Promise<string> {
+/** Only Desktop runs turns. The queue process exits after one submission and never owns the writer. */
+export async function deliverCodex(chatId: string, message: string, cwd: string, deps: Partial<WindowDeps> = {}): Promise<string> {
+  const d = { ...windowDeps, ...deps };
+  if (!/^[0-9a-f-]{36}$/i.test(chatId)) throw new Error("not a Codex chat id");
+  const owner = d.ownerOf(chatId);
+  if (owner === "unknown") throw new Error("chat owner unknown: not touched");
+  if (owner === "free") {
+    if ((await openInWindow(chatId, d)) === "closed") throw new DesktopUnavailable("Waiting for Codex Desktop");
+  } else if (!(await d.appOpen())) {
+    throw new DesktopUnavailable("Waiting for Codex Desktop");
+  }
+  if (d.ownerOf(chatId) !== "held") throw new DesktopUnavailable("Waiting for Desktop to load the chat");
   const { exe, pre } = codexCommand();
-  // Never --resume here: the CLI resume keeps our app-server as the chat writer ("open in another app").
   const args = [...pre, "queue", "--thread", chatId, "--message", message];
   const opts = { windowsHide: true, timeout: 60_000, maxBuffer: 512 * 1024, ...(cwd && existsSync(cwd) ? { cwd } : { cwd: dirname(exe) }) };
-  const queue = async () => {
-    if (queuedNotStarted.has(chatId)) return;
-    try { await run(exe, args, opts); }
-    catch (err) {
-      const e = err as { stdout?: string; stderr?: string; message?: string };
-      throw new Error((`${e.stdout ?? ""}\n${e.stderr ?? ""}`.trim() || e.message || "codex queue failed").replaceAll(message, "[message]").slice(0, 400));
-    }
-    queuedNotStarted.add(chatId);
-  };
-  const owner = chatOwner(chatId);
-  if (owner === "unknown") throw new Error("chat owner unknown: not touched");
-  if (owner === "held") {
-    await queue();
-    queuedNotStarted.delete(chatId);
-    return "queued; the Codex window runs it";
+  try { await run(exe, args, opts); }
+  catch (err) {
+    const e = err as { stdout?: string; stderr?: string; message?: string };
+    throw new Error((`${e.stdout ?? ""}\n${e.stderr ?? ""}`.trim() || e.message || "codex queue failed").replaceAll(message, "[message]").slice(0, 400));
   }
-  if ((await openInWindow(chatId)) === "held") { // before queueing: a chat that did not open gets no message
-    await queue();
-    queuedNotStarted.delete(chatId);
-    return "queued; opened in the Codex window";
-  }
-  await ensureAppServer(); // before queueing: with no server nothing may be left behind in the chat
-  await queue();
-  try {
-    const wake = await resumeAndRelease(chatId);
-    queuedNotStarted.delete(chatId);
-    return `queued; ${wake}`;
-  } catch (e) {
-    const why = (e as Error).message;
-    if (/active writer/i.test(why)) { queuedNotStarted.delete(chatId); return "queued; the Codex window runs it"; } // opened in between
-    throw new Error(`queued, but the chat was not started: ${why}`);
-  }
+  return owner === "held" ? "queued; the Codex window runs it" : "queued; opened in the Codex window";
 }
 
 export type ChatState = { state: "running" | "idle" | "unknown"; quietSec: number; lastAt: number };
@@ -239,33 +196,4 @@ export function chatState(chatId: string, now = Date.now()): ChatState {
   }
   if (!lastAt) return { state: "unknown", quietSec: -1, lastAt: 0 };
   return { state, quietSec: Math.max(0, Math.round((now - lastAt) / 1000)), lastAt };
-}
-
-/** Wake the chat the way old zuno did: resume over a short-lived socket with thread_unload_delay_secs=2,
- *  then close it, so Codex releases the writer as soon as the turn is idle. Returns the thread status. */
-export function resumeAndRelease(threadId: string, timeoutMs = 15_000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(codexRemote());
-    let done = false;
-    const finish = (err?: Error, status?: string) => {
-      if (done) return; done = true; clearTimeout(t);
-      try { ws.close(); } catch {}
-      if (err) reject(err); else resolve(`resumed (${status})`);
-    };
-    const t = setTimeout(() => finish(new Error("resume timeout")), timeoutMs);
-    ws.addEventListener("open", () => ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "dootz", title: "dootz", version: "1.0.2" }, capabilities: null } })));
-    ws.addEventListener("message", (ev) => {
-      let r: { id?: number; error?: { message?: string }; result?: { thread?: { status?: { type?: string } } } };
-      try { r = JSON.parse(String(ev.data)); } catch { return; }
-      if (r.id === 1) {
-        if (r.error) return finish(new Error(r.error.message ?? "initialize failed"));
-        ws.send(JSON.stringify({ jsonrpc: "2.0", method: "initialized", params: {} }));
-        ws.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/resume", params: { threadId, excludeTurns: true, config: { thread_unload_delay_secs: 2 } } }));
-      } else if (r.id === 2) {
-        if (r.error) return finish(new Error(r.error.message ?? "resume failed"));
-        finish(undefined, r.result?.thread?.status?.type ?? "unknown");
-      }
-    });
-    ws.addEventListener("error", () => finish(new Error("app-server socket failed")));
-  });
 }

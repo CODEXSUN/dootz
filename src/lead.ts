@@ -3,7 +3,7 @@ import { execSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { call, type Json } from "./coditz.ts";
-import { deliverCodex, ensureAppServer, findChatByText } from "./codex.ts";
+import { deliverCodex, findChatByText } from "./codex.ts";
 import { getLeadKey, loadConfig, saveLeadKey } from "./config.ts";
 import { SIGNAL_COMMANDS, decisionAnswerNotice, signalCommand } from "./signals.ts";
 
@@ -197,7 +197,6 @@ export async function lead(args: string[], as?: { token: string; name: string })
   }
 
   if (cmd === "bind") {
-    await ensureAppServer();
     for (const name of rest) {
       const chat = findChatByText(`You are ${name}`);
       if (!chat) { console.log(`${name}: no Codex chat with "You are ${name}" - paste its starter prompt first`); continue; }

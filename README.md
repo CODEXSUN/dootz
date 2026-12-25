@@ -34,8 +34,8 @@ dootz status
 ```
 
 How a delivery works:
-1. Start the local `codex app-server` (ws://127.0.0.1:4599) if it isn't running.
-2. Run `codex queue --thread <chat> --message … --resume --remote …`.
+1. The Codex window must be open. A closed chat is opened there first (`codex://threads/<chat>`); with Codex closed the wake waits. dootz never runs a chat itself, so no chat gets locked.
+2. Run `codex queue --thread <chat> --message …`. The window runs it.
 3. Mark the delivery `delivered`.
 4. Mark it `confirmed` once the `[dootz d<id>]` marker shows up in the chat's session file.
 
@@ -166,7 +166,6 @@ dootz zley idea comment 42 "Here is a detail." --reply 7
 - `DOOTZ_HOME`: overrides the config folder
 - `CODEX_HOME`: points to the Codex sessions folder
 - `CODEX_EXE`: path to the Codex CLI
-- `CODEX_REMOTE`: app-server URL (default `ws://127.0.0.1:4599`)
 
 ## Test
 
