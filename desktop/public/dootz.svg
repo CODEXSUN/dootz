@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1085 315" width="1085" height="315" role="img" aria-label="Dootz">
   <style>
     .ink{fill:#192932}.dot{fill:#732af3}
-    @media(prefers-color-scheme:dark){.ink{fill:#e7f2f3}.dot{fill:#ac87ff}}
+    @media(prefers-color-scheme:dark){.ink{fill:#ffffff}.dot{fill:#ac87ff}}
   </style>
   <rect class="dot" width="83" height="86" rx="8"/>
   <g class="ink" fill-rule="evenodd">
