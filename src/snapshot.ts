@@ -8,10 +8,7 @@ type Row = Record<string,unknown>;
 const rows = (v: unknown): Row[] => Array.isArray(v) ? v.filter(x=>x && typeof x==="object") : [];
 const date = (v:unknown) => typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : null;
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-const results: Record<string,string> = {
-  sent:"Sent to the Codex window", busy:"Chat is busy, waiting", pending:"Waiting to send",
-  failed:"Could not send", stopped:"Stopped", server_down:"Open Codex", attempted:"Wake requested",
-};
+import { wakeLabels as results } from "./desktop-worker.ts";
 
 export async function snapshot() {
   const {url} = loadConfig();
@@ -43,18 +40,22 @@ export async function snapshot() {
   if (owner===undefined) problems.push("Cannot check the relay. Check Windows access.");
   if (!codexOpen) problems.push("Codex is closed. Open Codex.");
   const needs = new Set(rows(summary?.items).map(x=>x.thread).filter(Boolean));
-  const people = rows(board?.workers).map(w=>{
+  const people = rows(board?.workers).filter(w=>w.role!=="relay").map(w=>{
     const t = w.thread as Row | null;
     const chatId = uuid.test(clean(w.chat_id)) ? clean(w.chat_id) : null;
     const role = clean(w.role);
-    const state = needs.has(t?.number) ? "needs you" : t?.status==="waiting" || w.state==="waiting" ? "waiting" :
-      w.state==="working" || t?.status==="working" || t?.status==="claimed" ? "working" : "idle";
-    return {name:clean(w.name),role,kind:["planner","junior_planner","supervisor","owner"].includes(role) ? "planner":"worker",
+    const state = ["working","waiting","offline","listening","idle"].includes(String(w.state))
+      ? String(w.state) : t?.status==="waiting" ? "waiting" : needs.has(t?.number) ? "needs you" : "idle";
+    const needsYou = needs.has(t?.number);
+    const lastWake = rows(history).find(item=>item.worker===w.name);
+    const wakeStatus = String(lastWake?.status);
+    const wakeDetail = Object.hasOwn(results,wakeStatus) ? results[wakeStatus] : null;
+    return {name:clean(w.name),role,needsYou,wakeDetail,kind:["planner","junior_planner","supervisor","owner"].includes(role) ? "planner":"worker",
       task:t ? {number:clean(t.number),title:clean(t.title)} : null,state,since:date(t?.updated_at ?? w.last_seen_at),
       chatId,chat:codexOpen && chatId && chatOwner(chatId)==="held" ? "window":"closed"};
   });
   const local = recent();
-  const source:Row[] = local.length ? local.map(w=>({created_at:w.time,worker:w.name,status:w.result})) : rows(history);
+  const source:Row[] = !history && local.length ? local.map(w=>({created_at:w.time,worker:w.name,status:w.result})) : rows(history);
   const wakes = source.slice(0,20).map(w=>{
     const result = clean(w.status);
     return {time:date(w.created_at),name:clean(w.worker),result:Object.hasOwn(results,result)?result:"unknown",detail:Object.hasOwn(results,result)?results[result]!:"Check coditz"};

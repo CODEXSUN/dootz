@@ -10,7 +10,7 @@ page.on('pageerror',e=>console.log(e.message));
 await page.route('http://127.0.0.1/**',r=>r.fulfill({path:path.resolve('dist',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
 await page.addInitScript(name=>{
 const ago=n=>new Date(Date.now()-n*60000).toISOString();
-const down=name==='problem',running=name!=='stopped',people=['Avery','Jules','Sam','Kai','Lee'].map((name,i)=>({name,kind:i<2?'planner':'worker',role:'worker',chatId:null,state:['working','needs you','working','waiting','idle'][i],since:ago(i*7+3),task:i===4?null:{number:'T'+(210+i),title:['Plan the next release','Review the dashboard','Build the Live page','Check the new layout'][i]}}));
+const down=name==='problem',running=name!=='stopped',people=['Avery','Jules','Sam','Kai','Lee'].map((name,i)=>({name,kind:i<2?'planner':'worker',role:i<2?'planner':'worker',chatId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',state:['working','needs you','working','waiting','idle'][i],since:ago(i*7+3),task:i===4?null:{number:'T'+(210+i),title:['Plan the next release','Review the dashboard','Build the Live page','Check the new layout'][i]}}));
 const s={desktop:{pid:running?123:null,log:[]},time:ago(0),relay:{running,paused:false,pid:running?123:null,since:ago(71)},coditz:{ok:!down,webOk:!down,version:down?'':'1.26.0'},codexOpen:!down,people:down?[]:people,needsYou:down?0:1,wakes:['sent','busy','busy','sent'].map((result,i)=>({time:ago(i+1),name:['Sam','Kai','Kai','Jules'][i],result,detail:result==='busy'?'Chat is busy, waiting':'Sent to the Codex window'})),problems:down?['Coditz is down. Start coditz.','Codex is closed. Open Codex.']:[]};
 window.__TAURI__={core:{invoke:async c=>c==='snapshot'?s:{owned:true,log:[]}}}
 },name);

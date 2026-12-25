@@ -17,8 +17,13 @@ async function main(){
   fs.writeFileSync(join(home,"keys/_relay.key"),"fake-only");
   const choice=join(home,"desktop/close-choice");
   fs.writeFileSync(choice,"tray");
+  fs.writeFileSync(join(home,"keys/_lead.key"),"fake-lead");
+  const writes=[], reads=[];
+  const workers=["ada","ben"].map((name,i)=>({name,role:"worker",state:"offline",chat_id:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa"+i}));
   const api=http.createServer((req,res)=>{
-    const data={"/health":{ok:true,version:"test",queue:"1"},"/board":{workers:[]},"/me/summary":{items:[]},"/wakes":[]};
+    if(req.method==="POST")writes.push(req.url);
+    else reads.push(req.url);
+    const data={"/workers/ada/wake":{id:9,status:"open"},"/wakes?worker=ada":[{worker:"ada",id:9,status:"seen"}],"/health":{ok:true,version:"test",queue:"1"},"/board":{workers},"/me/summary":{items:[]},"/wakes":[]};
     setTimeout(()=>res.end(JSON.stringify(data[req.url]??{wakes:[]})),100);
   });
   api.listen(0,"127.0.0.1"); await once(api,"listening");
@@ -47,6 +52,16 @@ async function main(){
     const click=name=>page.getByRole("button",{name,exact:true}).click();
     await page.getByText("test",{exact:true}).waitFor();
     assert.equal(snap().relay.running,false);
+    await click("Wake ada");
+    await click("Cancel");
+    assert.deepEqual(writes,[]);
+    await click("Wake ada");
+    await click("Send wake");
+    await page.getByRole("status").getByText("Worker checked in").or(page.getByRole("status").filter({hasText:"Worker checked in"})).first().waitFor();
+    assert.deepEqual(writes,["/workers/ada/wake"]);
+    assert.deepEqual(reads.filter(x=>x.startsWith("/wakes?worker=")),["/wakes?worker=ada"]);
+    assert.ok(await page.getByRole("button",{name:"Wake ben",exact:true}).isEnabled());
+    console.log("Cancel and one worker wake OK");
     await click("Start");
     await page.getByText("Running",{exact:true}).first().waitFor();
     assert.equal(snap().relay.running,true);

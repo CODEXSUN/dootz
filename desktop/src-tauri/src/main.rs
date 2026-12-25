@@ -28,6 +28,14 @@ fn cli() -> Command {
     cmd
 }
 #[tauri::command]
+async fn wake_worker(name:String,chat_id:String)->Result<Value,String>{
+    if name.is_empty() || !name.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_' || b==b'-')
+        || chat_id.len()!=36 || link(&chat_id).is_none(){return Err("Invalid worker.".into())}
+    let out=cli().args(["desktop-wake",&name,&chat_id]).output().map_err(|_|"Check dootz.")?;
+    if !out.status.success(){return Err("Wake not confirmed. Check coditz.".into())}
+    serde_json::from_slice(&out.stdout).map_err(|_|"Check the wake in coditz.".into())
+}
+#[tauri::command]
 async fn snapshot(window:tauri::WebviewWindow,state:tauri::State<'_,control::State>) -> Result<Value,String> {
     let out=cli().args(["snapshot","--json"]).output().map_err(|_|"Check Node")?;
     if !out.status.success(){return Err("Check dootz".into())}
@@ -78,7 +86,7 @@ fn main(){
         .manage(control::State::default())
         .setup(move|app|shell::setup(app,event))
         .on_window_event(shell::window_event)
-        .invoke_handler(tauri::generate_handler![snapshot,open_link,control])
+        .invoke_handler(tauri::generate_handler![snapshot,open_link,control,wake_worker])
         .run(tauri::generate_context!()).expect("Desktop failed");
 }
 

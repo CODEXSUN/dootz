@@ -32,3 +32,12 @@ p{padding:10px 15px 16px}footer{flex-wrap:wrap}footer button{font-size:12px;padd
 @media(max-width:680px){main{padding:12px;gap:10px}.groups{grid-template-columns:100%}.stats{grid-template-columns:repeat(2,1fr);gap:8px}header{flex-wrap:wrap}nav{gap:5px}nav button{padding:8px 10px}.logo{display:none}h1{font-size:22px}article{padding:8px 12px}.wake strong{width:17%}.wake time{width:auto}.wake{gap:8px}footer time{margin:0}}
 
 details,.lines{font-size:13px;padding:8px 14px;color:var(--muted)}summary{cursor:pointer;font-weight:600}article small{display:inline-block}footer{gap:7px}
+
+.person-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border-top:1px solid var(--line)}
+.person-row .person{border:0;min-width:0;padding-right:10px}
+.bell{color:var(--green);padding:6px;margin-right:10px;display:grid;place-items:center}
+.wake-action{grid-column:1/-1;display:flex;justify-content:flex-end;align-items:center;gap:7px;font-size:12px;flex-wrap:wrap;padding:6px 12px 10px;background:var(--wash)}
+.wake-action button{padding:5px 8px}
+[data-state=listening],[data-state=seen]{color:var(--green)}
+[data-state=open]{color:var(--amber)}
+@media(max-width:790px){.person-row .person{gap:6px;padding-left:9px}.person-row i{display:none}}

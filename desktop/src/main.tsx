@@ -3,7 +3,7 @@ import {createRoot} from "react-dom/client";
 import "@codexsun/ui/web/styles.css";
 import "./style.css";
 
-type Person={name:string;kind:string;role:string;state:string;task?:{number:string;title:string};chatId:string|null;chat:string;since:string|null};
+type Person={needsYou?:boolean;wakeDetail?:string;name:string;kind:string;role:string;state:string;task?:{number:string;title:string};chatId:string|null;chat:string;since:string|null};
 type Wake={name:string;time:string;result:string;detail:string};
 type Snapshot={desktop?:{visible:boolean;pid:number|null;services:boolean;ended:boolean;serviceError:boolean;log:string[]};time:string;relay:{running:boolean;paused:boolean;pid:number|null;since:string|null};coditz:{ok:boolean;webOk:boolean;version:string};codexOpen:boolean;people:Person[];wakes:Wake[];problems:string[];needsYou:number};
 declare global {interface Window {__TAURI__:{core:{invoke:<T>(name:string,args?:Record<string,unknown>)=>Promise<T>}}}}
@@ -22,6 +22,39 @@ function grouped(wakes:Wake[]){
     else list.push({...w,count:1});
   }
   return list;
+}
+function WakeButton({person:p,disabled}:{person:Person;disabled:boolean}){
+  const [confirm,ask]=useState(false);
+  const [sending,setSending]=useState(false);
+  const [message,show]=useState("");
+  useEffect(()=>{
+    if(!message&&!confirm)return;
+    const timer=window.setTimeout(()=>{ask(false);show("")},8000);
+    return ()=>clearTimeout(timer);
+  },[message,confirm]);
+  async function send(){
+    if(!confirm||sending||disabled||!p.chatId)return;
+    ask(false);setSending(true);
+    try{
+      const result=await invoke<{name:string;detail:string}>("wake_worker",{name:p.name,chatId:p.chatId});
+      show(result.name===p.name?result.detail:"Check coditz.");
+    }catch{show("Wake not confirmed. Check coditz.")}
+    finally{setSending(false)}
+  }
+  const label="Wake "+p.name;
+  return <>
+    <button className="bell" aria-label={label} title={!p.chatId?"No chat linked":label}
+      disabled={disabled||!p.chatId||sending||!!message} aria-expanded={confirm}
+      onClick={()=>ask(!confirm)}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M5 10a7 7 0 0 1 14 0c0 5 2 6 2 7H3c0-1 2-2 2-7M10 20a2.5 2.5 0 0 0 4 0M2 8l1-3m19 3-1-3"/>
+      </svg>
+    </button>
+    {confirm&&<div className="wake-action">Wake {p.name} only?
+      <button onClick={()=>ask(false)}>Cancel</button>
+      <button disabled={disabled} onClick={send}>Send wake</button></div>}
+    {(sending||message)&&<div role="status" className="wake-action">{sending?"Requesting wake…":message}</div>}
+  </>;
 }
 function App(){
   const [s,set]=useState<Snapshot>();
@@ -59,11 +92,13 @@ function App(){
   function group(title:string,kind:string){
     const people=s?.people.filter(p=>p.kind===kind)??[];
     return <section><h2>{title}<small>{people.length}</small></h2>
-      {people.map(p=><button className="person" key={p.name} disabled={!p.chatId} onClick={()=>p.chatId&&open(p.chatId)}
+      {people.map(p=><div className="person-row" key={p.name+":"+p.chatId}><button className="person" disabled={!p.chatId} onClick={()=>p.chatId&&open(p.chatId)}
         title={p.chatId?"Open chat · "+p.chat:"No chat linked"}>
-        <i>{p.name.slice(0,2).toUpperCase()}</i><span className="who"><strong>{p.name}</strong>
+        <i>{p.name.slice(0,2).toUpperCase()}</i><span className="who"><strong>{p.name}{p.needsYou&&p.state!=="needs you"&&<small data-state="needs you">Needs you</small>}</strong>
         <span>{p.task?<><b>{p.task.number}</b> {p.task.title}</>:"No task"}</span></span>
-        <span className="badge" data-state={p.state}>{p.state}</span><time>{age(p.since)}</time></button>)}
+        <span className="badge" data-state={p.state}>{p.state}</span><time>{age(p.since)}</time></button>
+        {p.role==="worker"&&<WakeButton person={p} disabled={stale||!s?.coditz.ok||!!pending}/>}
+      </div>)}
       {!people.length&&<p>{s?.coditz.ok?"No "+title.toLowerCase():"Waiting for coditz"}</p>}</section>
   }
   return <main>

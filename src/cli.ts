@@ -106,6 +106,11 @@ async function main(argv: string[]) {
   if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(`${HELP}\n${LEAD_HELP}`); return; }
   if (cmd === "lead") { await lead(rest); return; }
 
+  if (cmd === "desktop-wake") {
+    const { wakeWorker } = await import("./desktop-worker.ts");
+    console.log(JSON.stringify(await wakeWorker(rest[0]!,rest[1]!)));
+    return;
+  }
   if (cmd === "desktop-services") {
     const { runServices } = await import("./desktop-services.ts");
     await runServices(rest[0]!);
