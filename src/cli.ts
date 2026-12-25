@@ -106,6 +106,16 @@ async function main(argv: string[]) {
   if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(`${HELP}\n${LEAD_HELP}`); return; }
   if (cmd === "lead") { await lead(rest); return; }
 
+  if (cmd === "desktop-services") {
+    const { runServices } = await import("./desktop-services.ts");
+    await runServices(rest[0]!);
+    return;
+  }
+  if (cmd === "desktop-stop") {
+    const { stopOutside } = await import("./relay-lock.ts");
+    await stopOutside(Number(rest[0]),rest[1]!);
+    return;
+  }
   if (cmd === "snapshot" && rest[0] === "--json") {
     const { snapshot } = await import("./snapshot.ts");
     console.log(JSON.stringify(await snapshot()));
@@ -125,7 +135,10 @@ async function main(argv: string[]) {
     if (rest.includes("--push")) throw new Error("--push is gone: it flooded the chats. Messages wait in coditz; the relay sends one wake.");
     const { lockRelay } = await import("./relay-lock.ts");
     const release = await lockRelay();
-    try { await relay({ once: rest.includes("--once"), dry: rest.includes("--dry"), intervalSec: every >= 0 ? Number(rest[every + 1]) : 5 }); } finally { release(); }
+    try {
+      if (process.env.DOOTZ_DESKTOP === "1" && getRelayKey()) setPaused(false);
+      await relay({ once: rest.includes("--once"), dry: rest.includes("--dry"), intervalSec: every >= 0 ? Number(rest[every + 1]) : 5 });
+    } finally { release(); }
     return;
   }
   if (cmd === "join") {

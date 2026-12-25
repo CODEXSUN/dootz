@@ -1,3 +1,4 @@
+import { recent } from "./desktop-history.ts";
 import { getLeadKey, getRelayKey, isPaused, loadConfig } from "./config.ts";
 import { chatOwner, codexAppOpen } from "./codex.ts";
 import { relayOwner } from "./relay-lock.ts";
@@ -14,9 +15,9 @@ const results: Record<string,string> = {
 
 export async function snapshot() {
   const {url} = loadConfig();
-  const key = getLeadKey() ?? getRelayKey();
-  const clean = (v:unknown) => typeof v === "string" && ![key,getRelay].some(k=>k && v.includes(k)) ? v.slice(0,180) : "";
-  const getRelay = getRelayKey();
+  const relayKey = getRelayKey();
+  const key = getLeadKey() ?? relayKey;
+  const clean = (v:unknown) => typeof v === "string" && ![key,relayKey].some(k=>k && v.includes(k)) ? v.slice(0,180) : "";
   async function read(path:string) {
     try {
       const r = await fetch(url + path,{redirect:"error",signal:AbortSignal.timeout(1800),
@@ -38,7 +39,7 @@ export async function snapshot() {
     if (!summary) problems.push("Cannot read requests. Check lead access.");
     if (health.queue==="1" && !history) problems.push("Cannot read wakes. Check lead access.");
   }
-  if (!getRelay) problems.push("Relay access is missing. Set up dootz.");
+  if (!relayKey) problems.push("Relay access is missing. Set up dootz.");
   if (owner===undefined) problems.push("Cannot check the relay. Check Windows access.");
   if (!codexOpen) problems.push("Codex is closed. Open Codex.");
   const needs = new Set(rows(summary?.items).map(x=>x.thread).filter(Boolean));
@@ -52,11 +53,13 @@ export async function snapshot() {
       task:t ? {number:clean(t.number),title:clean(t.title)} : null,state,since:date(t?.updated_at ?? w.last_seen_at),
       chatId,chat:codexOpen && chatId && chatOwner(chatId)==="held" ? "window":"closed"};
   });
-  const wakes = rows(history).slice(0,20).map(w=>{
+  const local = recent();
+  const source:Row[] = local.length ? local.map(w=>({created_at:w.time,worker:w.name,status:w.result})) : rows(history);
+  const wakes = source.slice(0,20).map(w=>{
     const result = clean(w.status);
-    return {time:date(w.created_at),name:clean(w.worker),result:Object.hasOwn(results,result)?result:"unknown",detail:results[result] ?? "Check coditz"};
+    return {time:date(w.created_at),name:clean(w.worker),result:Object.hasOwn(results,result)?result:"unknown",detail:Object.hasOwn(results,result)?results[result]!:"Check coditz"};
   });
-  if (!history && health?.queue!=="1") {
+  if (!wakes.length && !history && health?.queue!=="1") {
     for (const [name,w] of [...loadWakes()].sort((a,b)=>b[1].at-a[1].at).slice(0,20))
       if (Number.isFinite(w.at)) wakes.push({name:clean(name),time:new Date(w.at).toISOString(),result:"attempted",detail:results.attempted!});
   }

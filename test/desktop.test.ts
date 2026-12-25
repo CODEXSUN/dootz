@@ -1,3 +1,4 @@
+import { services } from "../src/desktop-services.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -29,6 +30,33 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
   const run = (...args:string[])=>promisify(execFile)(process.execPath,["src/cli.ts",...args],{env,timeout:6000});
   const snapshot = async()=>JSON.parse((await run("snapshot","--json")).stdout);
   t.after(()=>{server.close();server.closeAllConnections();rmSync(home,{recursive:true,force:true});});
+  await t.test("a busy port blocks both services", async()=>{
+    const port=(server.address() as {port:number}).port;
+    await assert.rejects(services(home,port,0),{code:"EADDRINUSE"});
+    assert.equal((await snapshot()).coditz.ok,true);
+  });
+  await t.test("only the fake API and web started here are stopped",async()=>{
+    const ports=await Promise.all([0,1].map(async()=>{
+      const socket=createServer();
+      socket.listen(0,"127.0.0.1");
+      await once(socket,"listening");
+      return socket;
+    }));
+    const [api,web]=ports.map(s=>(s.address() as {port:number}).port) as [number,number];
+    for(const socket of ports) { socket.close(); await once(socket,"close"); }
+    for(const path of ["api/src","node_modules/tsx","node_modules/vite/bin"])mkdirSync(join(home,path),{recursive:true});
+    writeFileSync(join(home,"node_modules/tsx/index.js"),"");
+    const serve=(port:number)=>"require('node:http').createServer((_,res)=>res.end(JSON.stringify({ok:true}))).listen("+port+",'127.0.0.1')";
+    writeFileSync(join(home,"api/src/server.ts"),serve(api));
+    writeFileSync(join(home,"node_modules/vite/bin/vite.js"),serve(web));
+    const started=await services(home,api,web);
+    try{
+      assert.ok((await fetch("http://127.0.0.1:"+web)).ok);
+      assert.ok((await fetch("http://127.0.0.1:"+api+"/health")).ok);
+    }finally{started.stop();}
+    await assert.rejects(started.ended,/Coditz stopped/);
+    assert.equal((await snapshot()).coditz.ok,true);
+  });
   await t.test("safe fields, closed Codex, 20 wakes",async()=>{
     const s = await snapshot();
     assert.equal(s.coditz.webOk,true);
@@ -49,8 +77,18 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
       assert.equal(s.relay.pid,child.pid);
       assert.equal(s.relay.paused,true);
       await assert.rejects(run("relay"),new RegExp("already running .*"+child.pid));
+      await assert.rejects(run("desktop-stop",String(child.pid),"wrong"),/Relay changed/);
+      if (process.platform==="win32") await run("desktop-stop",String(child.pid),s.relay.since);
     } finally {child.kill();await exit;}
     assert.equal((await snapshot()).relay.running,false);
+  });
+  await t.test("busy results survive without the original text",async()=>{
+    const script = "import {noteWake} from './src/desktop-history.ts'; for(let i=0;i<22;i++)noteWake('wake alex: busy (private-text)')";
+    await promisify(execFile)(process.execPath,["--input-type=module","-e",script],{env});
+    const s=await snapshot();
+    assert.equal(s.wakes.length,20);
+    assert.equal(s.wakes[0].result,"busy");
+    assert.doesNotMatch(JSON.stringify(s),/private-text/);
   });
   await t.test("dead lock and unavailable API still give valid JSON",async()=>{
     server.close();server.closeAllConnections();

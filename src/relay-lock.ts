@@ -63,3 +63,17 @@ export async function lockRelay() {
   process.once("exit",clean);
   return () => { process.off("exit",clean); try { clean(); } finally { server.close(); } };
 }
+
+/** Called only after the native confirmation. Pin the process handle before checking its identity. */
+export async function stopOutside(pid:number,since:string) {
+  const owner = await relayOwner();
+  if (!owner || owner.pid!==pid || owner.since!==since || !Number.isSafeInteger(pid) || pid<=0) throw new Error("Relay changed");
+  if (process.platform !== "win32") throw new Error("Windows required");
+  const stamp = Date.parse(since);
+  if (!Number.isFinite(stamp)) throw new Error("Invalid start time");
+  const script = "$ErrorActionPreference='Stop'; $p=Get-Process -Id "+pid+"; $handle=$p.Handle; " +
+    "$cmd=(Get-CimInstance Win32_Process -Filter 'ProcessId="+pid+"').CommandLine; " +
+    "if($p.ProcessName -ne 'node' -or $cmd -notmatch 'cli[.]ts[\\x22]?\\s+relay(\\s|$)' -or $p.HasExited -or " +
+    "[math]::Abs(([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()-"+stamp+") -gt 15000){exit 1}; $p.Kill()";
+  await promisify(execFile)("powershell.exe",["-NoProfile","-NonInteractive","-Command",script],{windowsHide:true,timeout:5000});
+}

@@ -1,3 +1,4 @@
+import { noteWake } from "./desktop-history.ts";
 // Relay: the queue lives in coditz, never in Codex. Workers in listen mode pull their own messages
 // (dootz <w> wait) and coditz hides them from this feed. For a worker NOT listening, the relay puts ONE
 // short wake-up line into its idle chat and leaves the messages in coditz until the worker reads them.
@@ -17,7 +18,10 @@ export function plannerBatchDueAt(batch: Pick<PlannerBatch, "since" | "questionA
   return Math.min(batch.since + Math.max(0, collectSec) * 1_000, batch.questionAt === null ? Number.POSITIVE_INFINITY : batch.questionAt + 60_000);
 }
 
-const log = (msg: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${msg}`);
+const log = (msg: string) => {
+  noteWake(msg);
+  console.log(`${new Date().toISOString().slice(11, 19)} ${msg}`);
+};
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 

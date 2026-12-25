@@ -1,4 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod control;
+mod shell;
+use control::control;
+use shell::confirm;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
@@ -8,7 +12,9 @@ use tauri::Manager;
 struct Paths { dootz: PathBuf, coditz: PathBuf }
 
 fn paths() -> Paths {
-    serde_json::from_str(include_str!("../../settings.json")).expect("Check settings.json")
+    let mut paths:Paths=serde_json::from_str(include_str!("../../settings.json")).expect("Check settings.json");
+    paths.dootz=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(paths.dootz);
+    paths
 }
 fn node() -> Command {
     let mut cmd=Command::new("node.exe");
@@ -22,10 +28,13 @@ fn cli() -> Command {
     cmd
 }
 #[tauri::command]
-async fn snapshot() -> Result<Value,String> {
+async fn snapshot(window:tauri::WebviewWindow,state:tauri::State<'_,control::State>) -> Result<Value,String> {
     let out=cli().args(["snapshot","--json"]).output().map_err(|_|"Check Node")?;
     if !out.status.success(){return Err("Check dootz".into())}
-    serde_json::from_slice(&out.stdout).map_err(|_|"Cannot read snapshot".into())
+    let mut value:Value=serde_json::from_slice(&out.stdout).map_err(|_|"Cannot read snapshot")?;
+    value["desktop"]=state.lock().unwrap().status();
+    value["desktop"]["visible"]=Value::Bool(window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false));
+    Ok(value)
 }
 fn link(target:&str)->Option<String>{
     match target {
@@ -41,7 +50,10 @@ fn open_link(target:String)->Result<(),String>{
     Command::new("explorer.exe").arg(url).spawn().map(|_|()).map_err(|_|"Cannot open".into())
 }
 fn prefs(app:&tauri::AppHandle)->Option<PathBuf>{
-    let dir=app.path().app_local_data_dir().ok()?;
+    let dir=match std::env::var_os("DOOTZ_HOME"){
+        Some(home)=>PathBuf::from(home).join("desktop"),
+        None=>app.path().app_local_data_dir().ok()?,
+    };
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("window.json"))
 }
@@ -61,10 +73,12 @@ fn save(w:&tauri::Window){
     }
 }
 fn main(){
+    let Some(event)=shell::instance() else{return};
     tauri::Builder::default()
-        .setup(|app|{restore(&app.get_webview_window("main").unwrap()); Ok(())})
-        .on_window_event(|w,event|if matches!(event,tauri::WindowEvent::CloseRequested{..}){save(w)})
-        .invoke_handler(tauri::generate_handler![snapshot,open_link])
+        .manage(control::State::default())
+        .setup(move|app|shell::setup(app,event))
+        .on_window_event(shell::window_event)
+        .invoke_handler(tauri::generate_handler![snapshot,open_link,control])
         .run(tauri::generate_context!()).expect("Desktop failed");
 }
 

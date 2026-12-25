@@ -1,0 +1,90 @@
+// Local release smoke test. Only uses a temporary profile and a fake loopback board.
+const { chromium }=require(process.env.PLAYWRIGHT_PATH || "playwright");
+const {spawn,execFileSync}=require("node:child_process");
+const {join}=require("node:path");
+const {tmpdir}=require("node:os");
+const fs=require("node:fs");
+const {once}=require("node:events");
+const {setTimeout:delay}=require("node:timers/promises");
+const assert=require("node:assert/strict");
+const http=require("node:http");
+
+async function main(){
+  const home=fs.mkdtempSync(join(tmpdir(),"dootz-smoke-"));
+  const exe=join(__dirname,"src-tauri/target/release/dootz-desktop.exe");
+  fs.mkdirSync(join(home,"keys"));
+  fs.mkdirSync(join(home,"desktop"));
+  fs.writeFileSync(join(home,"keys/_relay.key"),"fake-only");
+  const choice=join(home,"desktop/close-choice");
+  fs.writeFileSync(choice,"tray");
+  const api=http.createServer((req,res)=>{
+    const data={"/health":{ok:true,version:"test",queue:"1"},"/board":{workers:[]},"/me/summary":{items:[]},"/wakes":[]};
+    setTimeout(()=>res.end(JSON.stringify(data[req.url]??{wakes:[]})),100);
+  });
+  api.listen(0,"127.0.0.1"); await once(api,"listening");
+  const url="http://127.0.0.1:"+api.address().port;
+  const env={...process.env,DOOTZ_HOME:home,CODEX_HOME:home,CODITZ_URL:url,CODITZ_WEB_URL:url,
+    WEBVIEW2_USER_DATA_FOLDER:join(home,"browser"),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port=0"};
+  const launch=()=>spawn(exe,[],{env,windowsHide:true,stdio:"ignore"});
+  const app=launch();
+  const exit=once(app,"exit");
+  const windowState=(action)=>execFileSync("powershell.exe",["-NoProfile","-Command","$p=Get-Process -Id "+app.pid+"; "+action],{windowsHide:true,encoding:"utf8"}).trim();
+  const snap=()=>JSON.parse(execFileSync(process.execPath,["../src/cli.ts","snapshot","--json"],{env,windowsHide:true,encoding:"utf8"}));
+  let browser;
+  try{
+    let port;
+    for(let i=0;i<75 && !port;i++){
+      await delay(200);
+      assert.equal(app.exitCode,null,"Use a separate session with no window running");
+      const dir=env.WEBVIEW2_USER_DATA_FOLDER;
+      const f=fs.existsSync(dir)&&fs.readdirSync(dir,{recursive:true}).find(p=>p.endsWith("DevToolsActivePort"));
+      if(f)port=Number(fs.readFileSync(join(dir,f),"utf8").split("\n")[0]);
+    }
+    assert.ok(port,"No isolated WebView");
+    browser=await chromium.connectOverCDP("http://127.0.0.1:"+port);
+    const page=browser.contexts()[0].pages()[0];
+    page.setDefaultTimeout(12000);
+    const click=name=>page.getByRole("button",{name,exact:true}).click();
+    await page.getByText("test",{exact:true}).waitFor();
+    assert.equal(snap().relay.running,false);
+    await click("Start");
+    await page.getByText("Running",{exact:true}).first().waitFor();
+    assert.equal(snap().relay.running,true);
+    console.log("Start OK");
+    await click("Pause");await page.getByText("Resume",{exact:true}).waitFor();
+    assert.equal(snap().relay.paused,true);
+    await click("Resume");await page.getByText("Pause",{exact:true}).waitFor();
+    assert.equal(snap().relay.paused,false);
+    await click("Stop");await page.getByText("Stopped",{exact:true}).waitFor();
+    assert.equal(snap().relay.running,false);
+    console.log("Pause, resume and stop OK");
+    fs.renameSync(join(home,"keys/_relay.key"),join(home,"test-key"));
+    await click("Start");
+    await page.getByText("Relay ended. Check the log and press Start.",{exact:true}).waitFor();
+    await page.getByText("Set up relay access",{exact:true}).first().waitFor();
+    assert.equal(snap().relay.running,false);
+    console.log("Unexpected relay exit and safe log OK");
+    assert.equal(windowState("$p.CloseMainWindow()"),"True");
+    await delay(1800);
+    const visible=()=>page.evaluate(async()=> (await window.__TAURI__.core.invoke("snapshot")).desktop.visible);
+    assert.equal(await visible(),false);
+    const second=launch();
+    assert.equal((await once(second,"exit",{signal:AbortSignal.timeout(8000)}))[0],0);
+    await delay(600);
+    assert.equal(await visible(),true);
+    console.log("Tray, second launch and reopen OK");
+    fs.writeFileSync(choice,"stop");
+    windowState("$p.CloseMainWindow()");
+    await Promise.race([exit,delay(5000)]);
+    assert.equal(app.exitCode,0);
+    console.log("Stop and close OK");
+  } finally {
+    if(app.exitCode===null)app.kill();
+    await browser?.close().catch(()=>{});
+    const status=snap();
+    if(status.relay.running)execFileSync(process.execPath,["../src/cli.ts","desktop-stop",String(status.relay.pid),status.relay.since],{env,windowsHide:true});
+    api.close();api.closeAllConnections();
+    fs.rmSync(home,{recursive:true,force:true,maxRetries:8,retryDelay:150});
+  }
+}
+main().catch(e=>{console.error(e);process.exitCode=1});

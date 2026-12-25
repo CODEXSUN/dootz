@@ -1,6 +1,25 @@
 {
-  "name":"dootz-desktop","version":"0.1.0","private":true,"type":"module",
-  "scripts":{"build":"tsc --noEmit && vite build","exe":"pnpm build && cargo build --manifest-path src-tauri/Cargo.toml --release"},
-  "dependencies":{"@codexsun/ui":"1.0.7","react":"19.3.1","react-dom":"19.3.1"},
-  "devDependencies":{"@tailwindcss/vite":"4.3.5","vite":"8.4.5","typescript":"7.1.2","@types/react":"19.3.4","@types/react-dom":"19.3.0"}
+  "name": "dootz-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "exe": "pnpm build && cargo build --manifest-path src-tauri/Cargo.toml --release",
+    "screens": "node screens.cjs",
+    "smoke": "node smoke.cjs"
+  },
+  "dependencies": {
+    "@codexsun/ui": "1.0.7",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "vite": "8.4.5",
+    "typescript": "7.1.2",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "playwright": "1.66.1"
+  }
 }
