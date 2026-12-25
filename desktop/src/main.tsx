@@ -109,7 +109,7 @@ function App(){
       {!people.length&&<p>{s?.coditz.ok?"No "+title.toLowerCase():"Waiting for coditz"}</p>}</section>
   }
   return <main>
-    <header><div className="logo">d</div><div><div className="brand">dootz</div><h1 data-state={state}>{state}</h1></div>
+    <header><div className="identity"><img className="logo" src="./dootz.svg" alt="Dootz" width="1085" height="315"/><h1 data-state={state}>{state}</h1></div>
     <nav>
       <button disabled={!s||!!pending||!!running||!!local?.pid||stale} onClick={()=>action("start")}>{pending==="start"||local?.pid&&!running?"Starting…":"Start"}</button>
       <button disabled={!running||!!pending||stale} onClick={()=>action(paused?"resume":"pause")}>{paused?"Resume":"Pause"}</button>
