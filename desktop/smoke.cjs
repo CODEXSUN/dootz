@@ -57,6 +57,7 @@ async function main(){
     const click=name=>page.getByRole("button",{name,exact:true}).click();
     await page.getByText("test",{exact:true}).waitFor();
     assert.equal(snap().relay.running,false);
+    await page.getByText("Not active (4)",{exact:true}).click();
     await click("Wake ada");
     await click("Cancel");
     assert.deepEqual(writes,[]);
