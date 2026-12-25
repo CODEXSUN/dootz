@@ -16,12 +16,22 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
   const writes:string[]=[];
   const id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
   writeFileSync(join(home,"keys","_lead.key"),"fake-lead");
+  let countStatus=200;
+  let count:unknown=3;
+  let wrongAccount=false;
+  let forbiddenReads=0;
   const server = createServer((req,res)=>{
+    if(req.url==="/live"||req.url==="/me/summary")forbiddenReads++;
+    if(req.url==="/live/owner-count"){
+      if(req.headers.authorization!=="Bearer fake-lead" || req.method!=="GET")wrongAccount=true;
+      res.writeHead(countStatus);
+      res.end(JSON.stringify({count,stuck:0}));
+      return;
+    }
     if(req.method==="POST")writes.push(req.url!);
     const data:Record<string,unknown> = {
       "/health":{ok:true,version:"1.2.3",queue:"1"},
-      "/board":{open:[{worker:"sky"}],workers:[{name:"alex",role:"planner",chat_id:"invalid",thread:{number:"T1",title:"Task",body:"private-text"}},{name:"fern",role:"worker",last_seen_at:new Date(Date.now()-13*3600000),state:"offline",chat_id:id},{name:"sky",role:"worker",state:"waiting",chat_id:id},{name:"lead",role:"planner",last_seen_at:new Date(Date.now()-11*3600000),chat_id:id},{name:"junior",role:"junior_planner",chat_id:id},{name:"owner",role:"owner",chat_id:id}]},
-      "/live":req.headers.authorization==="Bearer owner-live"?{needs_count:0,needs:[]}:{needs_count:6,needs:[{number:"T1",author:"alex",text:"private-text"},{number:"S13",author:"fern"}]},
+      "/board":{open:[{worker:"sky"}],workers:[{name:"alex",role:"planner",chat_id:"invalid",thread:{number:"T1",title:"Task",body:"private-text"}},{name:"fern",role:"worker",last_seen_at:new Date(Date.now()-13*3600000),state:"offline",chat_id:id},{name:"sky",role:"worker",state:"waiting",chat_id:id},{name:"lead",role:"planner",last_seen_at:new Date(Date.now()-11*3600000),chat_id:id},{name:"junior",role:"junior_planner",state:"offline",last_seen_at:new Date(Date.now()-9*3600000),chat_id:id},{name:"owner",role:"owner",chat_id:id}]},
       "/wakes":[{worker:"fern",status:"seen"},{worker:"sky",status:"open"},...Array(25).fill({worker:"alex",status:"busy",detail:"private-text"})],
       "/workers/lead/wake":{id:31,status:"open"},
       "/workers/junior/wake":{id:32,status:"open"},
@@ -78,10 +88,10 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
     const s = await snapshot();
     assert.equal(s.coditz.webOk,true);
     assert.equal(s.codexOpen,false);
-    assert.equal(s.needsYou,6);
-    assert.equal(s.people[0].state,"needs you");
-    assert.equal(s.people[1].needsYou,true);
-    assert.equal(s.people[2].needsYou,false);
+    assert.equal(s.needsYou,3);
+    assert.equal(s.people[0].state,"idle");
+    assert.ok(s.people.every((p:Record<string,unknown>)=>!("needsYou" in p) && p.role!=="owner"));
+    assert.deepEqual(s.problems,["Codex is closed. Open Codex."]);
     assert.equal(s.people[0].chatId,null);
     assert.equal(s.people[1].state,"offline");
     assert.equal(s.people[2].state,"waiting");
@@ -92,15 +102,27 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
   });
   await t.test("inactive after 12 hours except for active or assigned open work",async()=>{
     const s=await snapshot();
-    assert.deepEqual(s.people.slice(0,4).map((p:{inactive:boolean})=>p.inactive),[false,true,false,false]);
+    assert.deepEqual(s.people.slice(0,5).map((p:{inactive:boolean})=>p.inactive),[false,true,false,false,true]);
   });
-  await t.test("do not show planner needs as owner needs",async()=>{
-    writeFileSync(join(home,"keys","lead.key"),"fake-lead");
-    assert.equal((await snapshot()).needsYou,null);
-    writeFileSync(join(home,"keys","owner.key"),"owner-live");
-    const owner=await snapshot();
-    assert.equal(owner.needsYou,0);
-    assert.ok(owner.people.every((p:{needsYou:boolean})=>!p.needsYou));
+  await t.test("only the dedicated count is used, including a known zero",async()=>{
+    count=0;
+    assert.equal((await snapshot()).needsYou,0);
+    count=3;
+    assert.equal((await snapshot()).needsYou,3);
+    assert.equal(wrongAccount,false);
+    assert.equal(forbiddenReads,0);
+  });
+  await t.test("404 and errors do not invent a number or an alert",async()=>{
+    for(countStatus of [404,403,500]){
+      const s=await snapshot();
+      assert.equal(s.needsYou,null);
+      assert.deepEqual(s.problems,["Codex is closed. Open Codex."]);
+      assert.deepEqual(s.notices,[]);
+    }
+    countStatus=200;
+    for(count of [null,-1,1.5,"0",undefined])assert.equal((await snapshot()).needsYou,null);
+    count=3;
+    assert.equal(forbiddenReads,0);
   });
   await t.test("wake only a selected worker with an unchanged binding",async()=>{
     for(const name of ["alex","missing","../sky","owner"])await assert.rejects(run("desktop-wake",name,id));
@@ -112,7 +134,7 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
   });
   await t.test("planners and junior planners can be selected individually",async()=>{
     const s=await snapshot();
-    assert.deepEqual(s.people.slice(-3).map((p:{canWake:boolean})=>p.canWake),[true,true,false]);
+    assert.deepEqual(s.people.slice(-2).map((p:{canWake:boolean})=>p.canWake),[true,true]);
     for (const [name,detail] of [["lead","Sent to the Codex window"],["junior","Worker checked in"]] as const){
       const before=writes.length;
       await assert.rejects(run("desktop-wake",name,id.replace("a","b")));
@@ -149,6 +171,8 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
     server.close();server.closeAllConnections();
     const s = await snapshot();
     assert.equal(s.coditz.ok,false);
+    assert.equal(s.needsYou,null);
+    assert.ok(s.problems.includes("Coditz is down. Start coditz."));
     assert.equal(s.wakes[0].result,"busy");
     assert.equal(s.relay.running,false);
     assert.ok(s.problems.length);

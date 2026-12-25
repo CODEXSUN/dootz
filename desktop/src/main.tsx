@@ -3,9 +3,9 @@ import {createRoot} from "react-dom/client";
 import "@codexsun/ui/web/styles.css";
 import "./style.css";
 
-type Person={inactive?:boolean;canWake:boolean;needsYou?:boolean;wakeDetail?:string;name:string;kind:string;role:string;state:string;task?:{number:string;title:string};chatId:string|null;chat:string;since:string|null};
+type Person={inactive?:boolean;canWake:boolean;wakeDetail?:string;name:string;kind:string;role:string;state:string;task?:{number:string;title:string};chatId:string|null;chat:string;since:string|null};
 type Wake={name:string;time:string;result:string;detail:string};
-type Snapshot={desktop?:{visible:boolean;pid:number|null;services:boolean;ended:boolean;serviceError:boolean;log:string[]};time:string;relay:{running:boolean;paused:boolean;pid:number|null;since:string|null};coditz:{ok:boolean;webOk:boolean;version:string};codexOpen:boolean;people:Person[];wakes:Wake[];problems:string[];needsYou:number|null};
+type Snapshot={desktop?:{visible:boolean;pid:number|null;services:boolean;ended:boolean;serviceError:boolean;log:string[]};time:string;relay:{running:boolean;paused:boolean;pid:number|null;since:string|null};coditz:{ok:boolean;webOk:boolean;version:string};codexOpen:boolean;people:Person[];wakes:Wake[];problems:string[];notices?:string[];needsYou:number|null};
 declare global {interface Window {__TAURI__:{core:{invoke:<T>(name:string,args?:Record<string,unknown>)=>Promise<T>}}}}
 const invoke=window.__TAURI__.core.invoke;
 const clock=(time:string)=>time?new Date(time).toLocaleTimeString("en-GB"):"—";
@@ -87,21 +87,23 @@ function App(){
     }catch(e){fail(String(e))}
     finally{busy("")}
   }
-  const inactive=s?.people.filter(p=>p.inactive)??[];
-  const problems=[...(s?.problems??[]).filter(p=>!local?.serviceError||!p.startsWith("Coditz is down.")),...(local?.ended&&!s?.relay.running?["Relay ended. Check the log and press Start."]:[]),...(stale?["No update. Check the dootz path and Node."]:[]),...(error?[error]:[])];
+  const inactive=s?.people.filter(p=>p.inactive&&p.role!=="owner")??[];
+  const problems=[...(s?.problems??[]).filter(p=>!local?.serviceError||!p.startsWith("Coditz is down.")),...(local?.ended&&!s?.relay.running?["Relay ended. Check the log and press Start."]:[]),];
+  const notices=[...(s?.notices??[]),...(stale?["No update. Check the dootz path and Node."]:[]),...(error?[error]:[])];
+  const count=stale||!s?.coditz.ok?null:s.needsYou;
   const running=s?.relay.running,paused=running&&s?.relay.paused;
   const state=problems.length||local?.serviceError?"Problem":!s?"Checking":!running?"Stopped":paused?"Paused":"Running";
   function person(p:Person){
     return <div className="person-row" key={p.name+":"+p.chatId}><button className="person" disabled={!p.chatId} onClick={()=>p.chatId&&open(p.chatId)}
         title={[p.task?.title,p.chatId?"Open chat · "+p.chat:"No chat linked"].filter(Boolean).join(" · ")}>
-        <i>{p.name.slice(0,2).toUpperCase()}</i><span className="who"><strong>{p.name}{p.needsYou&&p.state!=="needs you"&&<small data-state="needs you">Needs you</small>}</strong>
+        <i>{p.name.slice(0,2).toUpperCase()}</i><span className="who"><strong>{p.name}</strong>
         <span>{p.task?<><b>{p.task.number}</b> {p.task.title}</>:"No task"}</span></span>
         <span className="badge" data-state={p.state}>{p.state}</span><time>{age(p.since)}</time></button>
         {p.canWake&&<WakeButton person={p} disabled={stale||!s?.coditz.ok||!!pending}/>}
       </div>
   }
   function group(title:string,kind:string){
-    const people=s?.people.filter(p=>!p.inactive&&p.kind===kind)??[];
+    const people=s?.people.filter(p=>!p.inactive&&p.role!=="owner"&&p.kind===kind)??[];
     return <section><h2>{title}<small>{people.length}</small></h2>
       {people.map(person)}
       {!people.length&&<p>{s?.coditz.ok?"No "+title.toLowerCase():"Waiting for coditz"}</p>}</section>
@@ -118,12 +120,13 @@ function App(){
         <button disabled={!!pending} onClick={()=>action("start_coditz")}>{pending==="start_coditz"?"Starting…":"Start again"}</button>
       </div>}
       {problems.map(p=><div key={p}>{p}</div>)}</aside>}
+    {notices.length>0&&<div className="lines" role="status">{notices.join(" · ")}</div>}
     {local?.ended&&local.log.length>0&&<div className="lines">{local.log.slice(-3).join(" · ")}</div>}
     <div className="stats">
       <article><label>coditz</label><strong>{!s?"—":!s.coditz.ok?"Down":s.coditz.webOk?"Online":"Web down"}</strong><small>{s?.coditz.version}</small></article>
       <article><label>Relay</label><strong>{!s?"—":paused?"Paused":running?"Running":"Stopped"}</strong><small>{running&&(local?.pid===s?.relay.pid?age(s!.relay.since):"Started outside")}</small></article>
       <article><label>Codex</label><strong>{!s?"—":s.codexOpen?"Open":"Closed"}</strong></article>
-      <button className="needs" onClick={()=>open("live")} title="Open coditz Live"><span>Needs you ↗</span><strong data-state={s?.needsYou?"needs you":""}>{s?.needsYou??"—"}</strong></button>
+      <button className="needs" onClick={()=>open("live")} title="Open coditz Live"><span>Needs you ↗</span><strong data-state={count?"needs you":""}>{count??"Open Live"}</strong></button>
     </div>
     <div className="groups">{group("Planners","planner")}{group("Workers","worker")}
     <section className="history"><h2>Last wakes</h2>

@@ -19,7 +19,7 @@ async function main(){
   fs.mkdirSync(join(home,"keys"));
   for(const key of ["_lead","_relay"])fs.writeFileSync(join(home,"keys",key+".key"),"fake-only");
   fs.writeFileSync(join(dir,"node_modules/tsx/index.js"),"");
-  const service=(port)=>"const http=require('node:http');setTimeout(()=>http.createServer((req,res)=>{res.setHeader('connection','close');res.end(JSON.stringify({pid:process.pid,ok:true,version:'fake',needs_count:0,needs:[],workers:[]}));if(req.url==='/fixture-exit')setTimeout(()=>process.exit(5),30)}).listen(Number(process.env."+port+"),'127.0.0.1'),350)";
+  const service=(port)=>"const http=require('node:http');setTimeout(()=>http.createServer((req,res)=>{res.setHeader('connection','close');res.end(JSON.stringify({pid:process.pid,ok:true,version:'fake',count:0,stuck:0,workers:[]}));if(req.url==='/fixture-exit')setTimeout(()=>process.exit(5),30)}).listen(Number(process.env."+port+"),'127.0.0.1'),350)";
   fs.writeFileSync(join(dir,"api/src/server.ts"),service("API_PORT"));
   fs.writeFileSync(join(dir,"node_modules/vite/bin/vite.js"),service("WEB_PORT"));
   const servers=[http.createServer(),http.createServer()];

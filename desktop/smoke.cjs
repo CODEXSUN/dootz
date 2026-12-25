@@ -24,7 +24,7 @@ async function main(){
   const api=http.createServer((req,res)=>{
     if(req.method==="POST")writes.push(req.url);
     else reads.push(req.url);
-    const data={"/workers/ada/wake":{id:9,status:"open"},"/wakes?worker=ada":[{worker:"ada",id:9,status:"seen"}],"/health":{ok:true,version:"test",queue:"1"},"/board":{workers},"/live":{needs_count:0,needs:[]},"/wakes":[]};
+    const data={"/workers/ada/wake":{id:9,status:"open"},"/wakes?worker=ada":[{worker:"ada",id:9,status:"seen"}],"/health":{ok:true,version:"test",queue:"1"},"/board":{workers},"/live/owner-count":{count:0,stuck:0},"/wakes":[]};
     for(const name of ["lead","junior"]){
       data["/workers/"+name+"/wake"]={id:10,status:"open"};
       data["/wakes?worker="+name]=[{worker:name,id:10,status:"sent"}];
