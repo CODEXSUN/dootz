@@ -21,6 +21,7 @@ Owner / relay:
   dootz relay-token <token>         save the relay token (worker 'dootz')
   dootz keys move                   move legacy keys to per-name key files
   dootz relay [--once] [--dry]      wake idle workers, one line per chat
+  dootz snapshot --json
   dootz pause | resume | status
 
 Worker (run inside your own Codex chat):
@@ -105,6 +106,11 @@ async function main(argv: string[]) {
   if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(`${HELP}\n${LEAD_HELP}`); return; }
   if (cmd === "lead") { await lead(rest); return; }
 
+  if (cmd === "snapshot" && rest[0] === "--json") {
+    const { snapshot } = await import("./snapshot.ts");
+    console.log(JSON.stringify(await snapshot()));
+    return;
+  }
   if (cmd === "setup") { cfg.url = rest[0] ?? cfg.url; saveConfig(cfg); console.log(`coditz url: ${cfg.url}`); return; }
   if (cmd === "relay-token") { if (!rest[0]) throw new Error("token missing"); saveRelayKey(rest[0]); console.log("relay token saved"); return; }
   if (cmd === "pause") { setPaused(true); console.log("relay paused"); return; }
@@ -117,7 +123,9 @@ async function main(argv: string[]) {
   if (cmd === "relay") {
     const every = rest.indexOf("--every");
     if (rest.includes("--push")) throw new Error("--push is gone: it flooded the chats. Messages wait in coditz; the relay sends one wake.");
-    await relay({ once: rest.includes("--once"), dry: rest.includes("--dry"), intervalSec: every >= 0 ? Number(rest[every + 1]) : 5  });
+    const { lockRelay } = await import("./relay-lock.ts");
+    const release = await lockRelay();
+    try { await relay({ once: rest.includes("--once"), dry: rest.includes("--dry"), intervalSec: every >= 0 ? Number(rest[every + 1]) : 5 }); } finally { release(); }
     return;
   }
   if (cmd === "join") {

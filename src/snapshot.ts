@@ -1,0 +1,66 @@
+import { getLeadKey, getRelayKey, isPaused, loadConfig } from "./config.ts";
+import { chatOwner, codexAppOpen } from "./codex.ts";
+import { relayOwner } from "./relay-lock.ts";
+import { loadWakes } from "./wake.ts";
+
+type Row = Record<string,unknown>;
+const rows = (v: unknown): Row[] => Array.isArray(v) ? v.filter(x=>x && typeof x==="object") : [];
+const date = (v:unknown) => typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : null;
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const results: Record<string,string> = {
+  sent:"Sent to the Codex window", busy:"Chat is busy, waiting", pending:"Waiting to send",
+  failed:"Could not send", stopped:"Stopped", server_down:"Open Codex", attempted:"Wake requested",
+};
+
+export async function snapshot() {
+  const {url} = loadConfig();
+  const key = getLeadKey() ?? getRelayKey();
+  const clean = (v:unknown) => typeof v === "string" && ![key,getRelay].some(k=>k && v.includes(k)) ? v.slice(0,180) : "";
+  const getRelay = getRelayKey();
+  async function read(path:string) {
+    try {
+      const r = await fetch(url + path,{redirect:"error",signal:AbortSignal.timeout(1800),
+        headers:key && path!=="/health" ? {Authorization:"Bearer "+key} : {}});
+      return r.ok ? await r.json() as Row : null;
+    } catch { return null; }
+  }
+  const web = process.env.CODITZ_WEB_URL ?? new URL(url).origin.replace(/:\d+$/,":5000");
+  const [health,board,summary,history,webOk,owner,codexOpen] = await Promise.all([
+    read("/health"),read("/board"),read("/me/summary"),read("/wakes"),
+    fetch(web,{redirect:"error",signal:AbortSignal.timeout(1800)}).then(r=>r.ok,()=>false),
+    relayOwner().catch(()=>undefined),codexAppOpen()
+  ]);
+  const problems:string[] = [];
+  if (!health?.ok) problems.push("Coditz is down. Start coditz.");
+  else {
+    if (!webOk) problems.push("The web page is down. Check coditz.");
+    if (!board) problems.push("Cannot read people. Check dootz access.");
+    if (!summary) problems.push("Cannot read requests. Check lead access.");
+    if (health.queue==="1" && !history) problems.push("Cannot read wakes. Check lead access.");
+  }
+  if (!getRelay) problems.push("Relay access is missing. Set up dootz.");
+  if (owner===undefined) problems.push("Cannot check the relay. Check Windows access.");
+  if (!codexOpen) problems.push("Codex is closed. Open Codex.");
+  const needs = new Set(rows(summary?.items).map(x=>x.thread).filter(Boolean));
+  const people = rows(board?.workers).map(w=>{
+    const t = w.thread as Row | null;
+    const chatId = uuid.test(clean(w.chat_id)) ? clean(w.chat_id) : null;
+    const role = clean(w.role);
+    const state = needs.has(t?.number) ? "needs you" : t?.status==="waiting" || w.state==="waiting" ? "waiting" :
+      w.state==="working" || t?.status==="working" || t?.status==="claimed" ? "working" : "idle";
+    return {name:clean(w.name),role,kind:["planner","junior_planner","supervisor","owner"].includes(role) ? "planner":"worker",
+      task:t ? {number:clean(t.number),title:clean(t.title)} : null,state,since:date(t?.updated_at ?? w.last_seen_at),
+      chatId,chat:codexOpen && chatId && chatOwner(chatId)==="held" ? "window":"closed"};
+  });
+  const wakes = rows(history).slice(0,20).map(w=>{
+    const result = clean(w.status);
+    return {time:date(w.created_at),name:clean(w.worker),result:Object.hasOwn(results,result)?result:"unknown",detail:results[result] ?? "Check coditz"};
+  });
+  if (!history && health?.queue!=="1") {
+    for (const [name,w] of [...loadWakes()].sort((a,b)=>b[1].at-a[1].at).slice(0,20))
+      if (Number.isFinite(w.at)) wakes.push({name:clean(name),time:new Date(w.at).toISOString(),result:"attempted",detail:results.attempted!});
+  }
+  if (wakes[0]?.result==="failed") problems.push("A wake failed. Check the chat in Codex.");
+  return {time:new Date().toISOString(),coditz:{ok:health?.ok===true,version:clean(health?.version),webOk},
+    relay:{running:!!owner,pid:owner?.pid??null,since:owner?.since??null,paused:isPaused()},codexOpen,people,wakes,problems,needsYou:needs.size};
+}
