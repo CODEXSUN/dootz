@@ -74,3 +74,9 @@ details,.lines{font-size:13px;padding:8px 14px;color:var(--muted)}summary{cursor
   .logo{width:95px}
   .identity h1{border:0;padding:0;font-size:18px}
 }
+
+.inactive-group{position:relative}
+.inactive-group .inactive{border:0}
+.inactive-group summary{padding:10px 114px 10px 12px}
+.wake-all{position:absolute;right:8px;top:5px;display:flex;align-items:center;gap:6px;margin:0;padding:5px 9px;background:var(--tint);border-color:transparent;font-size:12px}
+.batch-result{padding:7px 12px;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}

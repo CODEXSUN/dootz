@@ -108,9 +108,9 @@ async function main(argv: string[]) {
   if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(`${HELP}\n${LEAD_HELP}`); return; }
   if (cmd === "lead") { await lead(rest); return; }
 
-  if (cmd === "desktop-wake") {
+  if (cmd === "desktop-wake" || cmd === "desktop-wake-offline") {
     const { wakeWorker } = await import("./desktop-worker.ts");
-    console.log(JSON.stringify(await wakeWorker(rest[0]!,rest[1]!)));
+    console.log(JSON.stringify(await wakeWorker(rest[0]!,rest[1]!,cmd === "desktop-wake-offline")));
     return;
   }
   if ((cmd === "coditz" && rest[0] === "restart") || cmd === "desktop-recover") {

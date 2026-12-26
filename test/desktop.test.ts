@@ -143,6 +143,18 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
       assert.deepEqual(writes.slice(before),["/workers/"+name+"/wake"]);
     }
   });
+  await t.test("group wakes recheck offline state, work, identity and binding before sending",async()=>{
+    const before=writes.length;
+    for(const name of ["lead","sky"]){
+      assert.equal(JSON.parse((await run("desktop-wake-offline",name,id)).stdout).skipped,true);
+    }
+    for(const name of ["owner","missing","alex"])await assert.rejects(run("desktop-wake-offline",name,id));
+    await assert.rejects(run("desktop-wake-offline","fern",id.replace("a","b")));
+    for(const name of ["fern","junior"]){
+      assert.equal(JSON.parse((await run("desktop-wake-offline",name,id)).stdout).skipped,false);
+    }
+    assert.deepEqual(writes.slice(before),["/workers/fern/wake","/workers/junior/wake"]);
+  });
   await t.test("stale lock with an unrelated live PID, second start, pause and exit",async()=>{
     writeFileSync(join(home,"relay.lock"),JSON.stringify({pid:process.pid}));
     await run("pause");

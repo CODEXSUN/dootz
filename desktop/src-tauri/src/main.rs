@@ -33,10 +33,11 @@ fn cli() -> Command {
     cmd
 }
 #[tauri::command]
-async fn wake_worker(name:String,chat_id:String)->Result<Value,String>{
+async fn wake_worker(name:String,chat_id:String,offline_only:Option<bool>)->Result<Value,String>{
     if name.is_empty() || !name.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_' || b==b'-')
         || chat_id.len()!=36 || link(&chat_id).is_none(){return Err("Invalid worker.".into())}
-    let out=cli().args(["desktop-wake",&name,&chat_id]).output().map_err(|_|"Check dootz.")?;
+    let command=if offline_only.unwrap_or(false) {"desktop-wake-offline"} else {"desktop-wake"};
+    let out=cli().args([command,&name,&chat_id]).output().map_err(|_|"Check dootz.")?;
     if !out.status.success(){return Err("Wake not confirmed. Check coditz.".into())}
     serde_json::from_slice(&out.stdout).map_err(|_|"Check the wake in coditz.".into())
 }

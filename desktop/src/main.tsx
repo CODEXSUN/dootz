@@ -23,6 +23,12 @@ function grouped(wakes:Wake[]){
   }
   return list;
 }
+function Bell(){
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M5 10a7 7 0 0 1 14 0c0 5 2 6 2 7H3c0-1 2-2 2-7M10 20a2.5 2.5 0 0 0 4 0M2 8l1-3m19 3-1-3"/>
+      </svg>;
+}
+
 function WakeButton({person:p,disabled}:{person:Person;disabled:boolean}){
   const [confirm,ask]=useState(false);
   const [sending,setSending]=useState(false);
@@ -46,9 +52,7 @@ function WakeButton({person:p,disabled}:{person:Person;disabled:boolean}){
     <button className="bell" aria-label={label} title={!p.chatId?"No chat linked":label}
       disabled={disabled||!p.chatId||sending||!!message} aria-expanded={confirm}
       onClick={()=>ask(!confirm)}>
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M5 10a7 7 0 0 1 14 0c0 5 2 6 2 7H3c0-1 2-2 2-7M10 20a2.5 2.5 0 0 0 4 0M2 8l1-3m19 3-1-3"/>
-      </svg>
+      <Bell/>
     </button>
     {confirm&&<div className="wake-action">Wake {p.name} only?
       <button onClick={()=>ask(false)}>Cancel</button>
@@ -88,6 +92,35 @@ function App(){
     finally{busy("")}
   }
   const inactive=s?.people.filter(p=>p.inactive&&p.role!=="owner")??[];
+  const offline=inactive.filter(p=>p.canWake && p.chatId && p.state==="offline" && !p.task);
+  const [batch,setBatch]=useState("");
+  const [cooldown,setCooldown]=useState(false);
+  useEffect(()=>{
+    if(!cooldown)return;
+    const timer=window.setTimeout(()=>{setCooldown(false);setBatch("")},10000);
+    return ()=>clearTimeout(timer);
+  },[cooldown]);
+  async function wakeAll(){
+    if(pending||cooldown||!offline.length||stale||!s?.coditz.ok)return;
+    const targets=[...new Map(offline.map(p=>[p.name,p])).values()];
+    busy("wake_all");
+    let accepted=0, skipped=0;
+    const failed:string[]=[];
+    try{
+      for(const [i,p] of targets.entries()){
+        setBatch("Requesting wakes "+(i+1)+" of "+targets.length+"…");
+        try{
+          const result=await invoke<{name:string;skipped:boolean}>("wake_worker",{name:p.name,chatId:p.chatId,offlineOnly:true});
+          if(result.name!==p.name)failed.push(p.name);
+          else if(result.skipped)skipped++;
+          else accepted++;
+        }catch{failed.push(p.name)}
+      }
+      setBatch([accepted+" requested",skipped?skipped+" skipped":"",failed.length?"Not confirmed: "+failed.join(", "):""].filter(Boolean).join(" · "));
+      setCooldown(true);
+      await refresh();
+    }finally{busy("")}
+  }
   const problems=[...(s?.problems??[]).filter(p=>!local?.serviceError||!p.startsWith("Coditz is down.")),...(local?.ended&&!s?.relay.running?["Relay ended. Check the log and press Start."]:[]),];
   const notices=[...(s?.notices??[]),...(stale?["No update. Check the dootz path and Node."]:[]),...(error?[error]:[])];
   const count=stale||!s?.coditz.ok?null:s.needsYou;
@@ -134,13 +167,20 @@ function App(){
     {grouped(s?.wakes??[]).map((w,i)=><div className="wake" key={i}><time>{clock(w.time)}</time><strong>{w.name}</strong>
     <span data-state={w.result}>{w.detail} {w.count>1&&<b>×{w.count}</b>}</span></div>)}
     {!s?.wakes.length&&<p>No recent wakes</p>}</div></section></div>
-    {!!inactive.length&&<details className="inactive" open={expanded} onToggle={e=>{
+    {(!!inactive.length||!!batch)&&<section className="inactive-group">
+      <button className="bell wake-all" onClick={wakeAll} disabled={!offline.length||!!pending||cooldown||stale||!s?.coditz.ok}
+        title={offline.length?"Request a wake for "+offline.length+" offline people":"No offline chats available"}>
+        <Bell/>{pending==="wake_all"?"Waking…":"Wake all"}
+      </button>
+      <details className="inactive" open={expanded} onToggle={e=>{
       const open=e.currentTarget.open;
       expand(open);localStorage.setItem("inactive-open",open?"yes":"no");
     }}>
       <summary>Not active ({inactive.length})</summary>
       <div>{inactive.map(person)}</div>
-    </details>}
+      </details>
+      {batch&&<div className="batch-result" role="status">{batch}</div>}
+    </section>}
     {local?.log.length?<details><summary>Relay log</summary>{local.log.map((line,i)=><div key={i}>{line}</div>)}</details>:null}
     <footer><button disabled={!!pending||(!local?.services&&!!(s?.coditz.ok||s?.coditz.webOk))} onClick={()=>action(local?.services?"stop_coditz":"start_coditz")}>
       {pending==="start_coditz"?"Starting coditz…":local?.services?"Stop coditz":"Start coditz"}</button>
