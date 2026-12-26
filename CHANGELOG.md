@@ -1,5 +1,9 @@
 # Changelog: dootz
 
+## 1.2.1 (26 Dec 2026)
+
+- The desktop window names the shared UI package by its folder instead of the old fixed version 1.0.7. The look does not change.
+
 ## 1.2.0 (26 Dec 2026)
 
 - Reports run a read-only preflight for the task branch, named commits, test registration and requested screenshots. Use `--no-code` for a review without code, `--worktree` when running from outside the task checkout, and `--because "reason"` to record an exception.

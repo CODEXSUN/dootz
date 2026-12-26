@@ -11,7 +11,7 @@
     "smoke": "node smoke.cjs && node services-smoke.cjs"
   },
   "dependencies": {
-    "@codexsun/ui": "1.0.7",
+    "@codexsun/ui": "link:../../../packages/ui",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
