@@ -11,7 +11,7 @@ import { idea as ideaCommand } from "./idea.ts";
 import { parseWatchOptions, watchPlanner } from "./watch.ts";
 import { chatAskCommand } from "./chat-asks.ts";
 import { decideHelp, decisionAnswerNotice } from "./signals.ts";
-import { plannerMessages } from "./next.ts";
+import { plannerMessages, workerMessages } from "./next.ts";
 import { stateCardCommand } from "./state-card.ts";
 import { todoCommand } from "./todos.ts";
 
@@ -205,7 +205,8 @@ async function main(argv: string[]) {
     return;
   }
   if (action === "next") {
-    const messages = await plannerMessages(worker, (method, path) => call(cfg.url, token, method, path), HOME);
+    const messages = await plannerMessages(worker, (method, path) => call(cfg.url, token, method, path), HOME)
+      ?? await workerMessages(worker, (method, path, body) => call(cfg.url, token, method, path, body), HOME);
     if (messages) console.log(messages);
     const next = await call<Json>(cfg.url, token, "GET", "/me/next");
     if (next.thread || !messages) printThread(next);

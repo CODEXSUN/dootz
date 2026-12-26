@@ -234,7 +234,7 @@ export async function lead(args: string[], as?: { token: string; name: string })
     const { f, rest: r } = flags(rest);
     const [worker, ...words] = r;
     await api("POST", "/deliveries", { worker, body: `[coditz] from ${sender}: ${textOf(f, words)}` });
-    console.log(`queued for ${worker}`);
+    console.log(`queued for ${worker}. A message is not a task: give a worker work with "post", then it has a number, a state and a report.`);
     return;
   }
 
