@@ -121,7 +121,7 @@ export async function watchPlanner(options: {
       questionUntil = Math.min(questionUntil ?? Number.POSITIVE_INFINITY, now() + 60_000);
       collectUntil = Math.min(collectUntil ?? Number.POSITIVE_INFINITY, questionUntil);
     }
-    if (item.kind.toLowerCase() === "ask") collectUntil = now();
+    if (["ask", "reminder"].includes(item.kind.toLowerCase())) collectUntil = now();
     return true;
   };
 
@@ -174,7 +174,7 @@ export async function watchPlanner(options: {
       for (const message of eligible) {
         const id = Number(message.thread_id ?? String(message.thread ?? "").replace(/^T/i, ""));
         const thread = details.get(message.thread ?? `T${id}`);
-        const printsFullText = ["report", "question", "nudge", "ask"].includes(message.kind.toLowerCase());
+        const printsFullText = ["report", "question", "nudge", "ask", "reminder"].includes(message.kind.toLowerCase());
         added = addItem(`delivery:${message.id}`, {
           kind: message.kind,
           thread: message.thread ?? (id > 0 ? `T${id}` : null),
@@ -194,7 +194,19 @@ export async function watchPlanner(options: {
   }
 
   if (!batch.size) return false;
-  const items = [...batch.values()];
+  let items = [...batch.values()];
+  if (items.some(item => item.kind === "reminder")) {
+    // A reply or review can supersede a reminder after it enters the batch.
+    try {
+      const inbox = await options.api<{ messages: PendingDelivery[] }>("GET", "/me/inbox?peek=1&wait=0");
+      const pending = new Set(inbox.messages.map(item => Number(item.id)));
+      items = items.filter(item => item.kind !== "reminder" || pending.has(Number(item.deliveryId)));
+    } catch (error) {
+      if (!retryable(error)) fatal(error);
+      items = items.filter(item => item.kind !== "reminder");
+    }
+  }
+  if (!items.length) return false;
   await options.print(formatWatchBatch(options.planner, items));
   for (const item of items) if (item.stuckKey) seenStuck.add(item.stuckKey);
   if (items.some((item) => item.stuckKey)) saveSeen(options.statePath, options.planner, seenStuck);

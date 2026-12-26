@@ -14,6 +14,7 @@ import { decideHelp, decisionAnswerNotice } from "./signals.ts";
 import { plannerMessages, workerMessages } from "./next.ts";
 import { stateCardCommand } from "./state-card.ts";
 import { todoCommand } from "./todos.ts";
+import { checkReport } from "./report-check.ts";
 
 const HELP = `dootz - coditz messenger (Codex workers)
 
@@ -36,7 +37,7 @@ Worker (run inside your own Codex chat):
   dootz <worker> ack <T#> <text>
   dootz <worker> progress <T#> <text>
   dootz <worker> ask <T#> <text>
-  dootz <worker> report <T#> <text | --file path>   (format: Changes/Commit/Checks/Assumptions/Open)
+  dootz <worker> report <T#> <text | --file path> [--worktree path] [--no-code] [--because "reason"]
   dootz <worker> answer <T#> <text>   (supervisor)
   dootz <worker> note <T#> <text>
   dootz <worker> raw <speaker> <text>  (planners: record the owner's exact words)
@@ -75,19 +76,69 @@ async function printWatchBatch(text: string) {
   await new Promise<void>((resolve) => process.stdout.once("drain", resolve));
 }
 
-function checkReport(text: string) {
-  const missing = ["Changes:", "Commit:", "Checks:", "Assumptions:", "Open:"].filter((k) => !new RegExp(`^\\s*[-*]?\\s*\\**${k}`, "mi").test(text));
-  if (missing.length) throw new Error(`Report is missing: ${missing.join(" ")}\nUse this format:\n${REPORT_FORMAT}`);
-  // study-only or no-git tasks may say "Commit: none (reason)"; a bare empty/none still fails
-  if (/Commit:\s*(none|n\/a|-)?\s*$/mi.test(text)) throw new Error("Report has no commit id. For study-only or no-git tasks, use 'Commit: none (reason)'. Otherwise commit your code first, then report.");
-}
-
 function textArg(rest: string[]): string {
   const i = rest.indexOf("--file");
   if (i >= 0) return readFileSync(rest[i + 1], "utf8");
   const t = rest.join(" ").trim();
   if (!t) throw new Error("Message text is empty");
   return t;
+}
+
+async function checkedReport(url: string, token: string, number: string, args: string[]) {
+  const words: string[] = [];
+  const worktrees: string[] = [];
+  let noCode = false, reason: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--no-code") noCode = true;
+    else if (arg === "--worktree") {
+      const worktree = args[++i];
+      if (!worktree || worktree.startsWith("--")) throw new Error("--worktree needs a directory.");
+      worktrees.push(worktree);
+    } else if (arg === "--because") {
+      reason = args[++i]?.replace(/\s+/g, " ").trim();
+      if (!reason || reason.startsWith("--")) throw new Error("--because needs a reason.");
+    } else if (arg === "--file") {
+      const file = args[++i];
+      if (!file || file.startsWith("--")) throw new Error("--file needs a report path.");
+      words.push(arg, file);
+    } else words.push(arg);
+  }
+  const text = textArg(words);
+  let task: { project: string; instructions: string } | undefined;
+  try {
+    const thread = await call<Json>(url, token, "GET", `/threads/${number}`, undefined, 4000);
+    if (typeof thread.project === "string" && !(thread.prompt && thread.prompt_body === undefined)) {
+      const messages = Array.isArray(thread.messages) ? thread.messages as Json[] : [];
+      const notes = messages.filter(message => (message.author === thread.created_by && message.kind === "note")
+        || (message.kind === "system" && /^rework by /i.test(String(message.body))));
+      task = { project: thread.project, instructions: [thread.prompt_body ?? "", ...notes.map(note => note.body ?? "")].join("\n") };
+    }
+  } catch { /* The submission endpoint still decides whether this actor can report. */ }
+  let outcome: ReturnType<typeof checkReport>;
+  try {
+    const file = words.includes("--file") ? words[words.indexOf("--file") + 1] : undefined;
+    outcome = checkReport({ text, task, cwd: process.cwd(), file, worktree: worktrees, noCode });
+  } catch {
+    outcome = { failures: [], unchecked: "The report checker could not run." };
+  }
+  if (outcome.failures.length && !reason) {
+    console.error(`Report not sent.\n${outcome.failures.map(line => `- ${line}`).join("\n")}`);
+    if (outcome.failures.some(line => line.startsWith("Add a nonempty"))) console.error(`Use this format:\n${REPORT_FORMAT}`);
+    process.exitCode = 1;
+    return null;
+  }
+  if (reason) {
+    const findings = outcome.failures.map(line => `- ${line}`).join("\n");
+    console.log("Report exception recorded.");
+    return `${text.trimEnd()}\n\nReport not checked by script to completion. Exception: ${reason}${findings ? `\n${findings}` : ""}${outcome.unchecked ? `\n${outcome.unchecked}` : ""}${noCode ? "\nReport declared review-only." : ""}`;
+  }
+  if (outcome.unchecked) {
+    const notice = `Report not checked by script. ${outcome.unchecked}`;
+    console.log(notice);
+    return `${text.trimEnd()}\n\n${notice}${noCode ? "\nReport declared review-only." : ""}`;
+  }
+  return `${text.trimEnd()}\n\n${noCode ? "Report checked by script as review-only." : "Report checked by script."}`;
 }
 
 function printThread(r: Json) {
@@ -239,8 +290,8 @@ async function main(argv: string[]) {
   }
   const kind = KINDS[action ?? ""];
   if (!kind) throw new Error(`Unknown action '${action}'. See: dootz help`);
-  const body = textArg(args.slice(1));
-  if (kind === "report") checkReport(body);
+  const body = kind === "report" ? await checkedReport(cfg.url, token, n, args.slice(1)) : textArg(args.slice(1));
+  if (body === null) return;
   const r = await call<Json>(cfg.url, token, "POST", `/threads/${n}/messages`, { kind, body });
   console.log(`${n} ${kind} sent; thread is ${r.status}`);
 }

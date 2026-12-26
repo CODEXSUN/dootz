@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { NotReachable } from "../src/coditz.ts";
 import { parseWatchOptions, plannerNeedsMessage, formatWatchBatch, watchPlanner, type PendingDelivery } from "../src/watch.ts";
 
@@ -151,6 +153,23 @@ test("two watches of one planner leave a printed message visible to both", async
   } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
+test("watch prints current server reminders and drops superseded ones", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "dootz-watch-reminder-"));
+  try {
+    const path = join(temp, "state.json");
+    const current = watchFixture([message(17, "reminder", "Unanswered worker question T7")]);
+    assert.equal(await watchPlanner(current.options(path, 300)), true);
+    assert.match(current.output[0] ?? "", /Unanswered worker question T7/);
+    assert.ok(current.time() < 5_000);
+    assert.deepEqual(current.events, ["print", "confirm"]);
+    const obsolete = watchFixture([message(18, "reminder")], {
+      onPending: (now, pending) => { if (now >= 2_000) pending.length = 0; },
+    });
+    assert.equal(await watchPlanner(obsolete.options(path, 300)), false);
+    assert.deepEqual(obsolete.events, []);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
+
 test("watch retries after Coditz is away and continues with the pending message", async () => {
   const temp = mkdtempSync(join(tmpdir(), "dootz-watch-away-"));
   const fixture = watchFixture([message(5, "report", "server recovered")]);
@@ -214,22 +233,14 @@ test("relay waits for a planner batch and sends only one wake while workers keep
     response.end(JSON.stringify(value));
   });
   const url = await listen(server);
-  const previousHome = process.env.DOOTZ_HOME;
-  const previousUrl = process.env.CODITZ_URL;
-  const originalLog = console.log;
-  const logs: string[] = [];
   try {
-    process.env.DOOTZ_HOME = home;
-    process.env.CODITZ_URL = url;
-    const { relay } = await import("../src/relay.ts");
-    console.log = (...values) => logs.push(values.join(" "));
-    await relay({ once: true, dry: true, intervalSec: 5 }, 300);
-    assert.equal(logs.filter((line) => line.includes("wake zley (dry, message)")).length, 1, logs.join("\n"));
-    assert.equal(logs.filter((line) => line.includes("wake co1 (dry, message)")).length, 1, logs.join("\n"));
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e",
+      'import { relay } from "./src/relay.ts"; await relay({ once: true, dry: true, intervalSec: 5 }, 300);',
+    ], { env: { ...process.env, DOOTZ_HOME: home, CODITZ_URL: url } });
+    const logs = stdout.split("\n");
+    assert.equal(logs.filter(line => line.includes("wake zley (dry, message)")).length, 1, stdout);
+    assert.equal(logs.filter(line => line.includes("wake co1 (dry, message)")).length, 1, stdout);
   } finally {
-    console.log = originalLog;
-    if (previousHome === undefined) delete process.env.DOOTZ_HOME; else process.env.DOOTZ_HOME = previousHome;
-    if (previousUrl === undefined) delete process.env.CODITZ_URL; else process.env.CODITZ_URL = previousUrl;
     server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(temp, { recursive: true, force: true });
   }

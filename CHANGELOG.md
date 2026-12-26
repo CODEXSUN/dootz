@@ -1,5 +1,10 @@
 # Changelog: dootz
 
+## 1.2.0 (26 Dec 2026)
+
+- Reports run a read-only preflight for the task branch, named commits, test registration and requested screenshots. Use `--no-code` for a review without code, `--worktree` when running from outside the task checkout, and `--because "reason"` to record an exception.
+- Planner watch displays current server reminders and skips reminders already resolved.
+
 ## 1.1.2 (26 Dec 2026)
 - `say` also wakes the receiver. Before, a message only lay in the inbox until somebody else woke him. `--quiet` sends without a wake. If the wake is refused, the answer says so.
 
