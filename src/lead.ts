@@ -1,4 +1,5 @@
 // Lead scripts (sundar / zley): the repeated coditz chores as one command each.
+import { sendMessage } from "./say.ts";
 import { execSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function flags(args: string[]) {
   const out: Record<string, string> = {};
   const rest: string[] = [];
-  const booleanFlags = new Set(["end", "hold", "json", "release", "warm"]);
+  const booleanFlags = new Set(["end", "hold", "json", "quiet", "release", "warm"]);
   for (let i = 0; i < args.length; i++) {
     if (!args[i].startsWith("--")) { rest.push(args[i]); continue; }
     const key = args[i].slice(2);
@@ -47,7 +48,7 @@ export const LEAD_HELP = `Lead (sundar / zley) - one command per chore:
   dootz lead board                               workers, state, bound chat, open threads
   dootz lead bind <worker...>                    find chat "You are <w>", send join code, wait until bound
   dootz lead ping [all|<worker...>]              round-trip check with timing
-  dootz lead say <worker> <text|--file f>        nudge a worker (delivered to its chat)
+  dootz lead say <worker> <text|--file f>        message to a worker or planner, and wake him (--quiet: no wake)
   dootz lead post --project p --title t --worker w --file prompt.md [--idea 31 | --ask A33]
                                                  new prompt and thread, or create a task from an idea
   dootz lead post ... --warm                     also create worktree + install before delivery
@@ -233,8 +234,8 @@ export async function lead(args: string[], as?: { token: string; name: string })
   if (cmd === "say") {
     const { f, rest: r } = flags(rest);
     const [worker, ...words] = r;
-    await api("POST", "/deliveries", { worker, body: `[coditz] from ${sender}: ${textOf(f, words)}` });
-    console.log(`queued for ${worker}. A message is not a task: give a worker work with "post", then it has a number, a state and a report.`);
+    const quiet = "quiet" in f;
+    console.log(`${await sendMessage(api, { to: worker, from: sender, text: textOf(f, words), quiet })}. A message is not a task: give a worker work with "post", then it has a number, a state and a report.`);
     return;
   }
 

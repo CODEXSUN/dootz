@@ -1,5 +1,8 @@
 # Changelog: dootz
 
+## 1.1.2 (26 Dec 2026)
+- `say` also wakes the receiver. Before, a message only lay in the inbox until somebody else woke him. `--quiet` sends without a wake. If the wake is refused, the answer says so.
+
 ## 1.1.1 (26 Dec 2026)
 - `dootz <worker> next` also shows the messages written to the worker, with their time. Before, a woken worker saw only tasks and said "Nothing is ready" while a message waited. Messages older than 12 hours are only counted and kept in ~/.dootz/inbox/<name>-last.md.
 - `say` reminds that a message is not a task: work for a worker needs `post`.
