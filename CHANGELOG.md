@@ -1,5 +1,27 @@
 # Changelog: dootz
 
+## 1.1.0 (26 Dec 2026)
+
+Desktop window (Windows)
+- A small dootz window shows if everything runs, the planners, the workers and the last wakes. It starts and stops the relay and coditz, and stays in the tray.
+- It shows how many cards wait for sundar (numbers only) and opens Live.
+- A bell wakes one person. "Wake all" wakes everybody who is offline and has no task; each person is checked again before the wake, once, without a retry.
+- New Dootz word mark and violet D icon, for light and dark.
+- It restarts only the coditz services that it started itself.
+- `pnpm desktop:install` builds the EXE and updates the two Windows shortcuts.
+
+Relay and wakes
+- Only the Codex window runs chats. A closed chat is opened there before a wake; with Codex closed the wake waits. dootz starts no app-server any more. Before, a wake after a restart locked the chat ("open in another app").
+- A turn that was cut off (running, but nobody holds the chat) counts as idle, so it can be woken again.
+- After a coditz restart the relay connects again; a refused key is not called "reconnected", and writes are never sent twice.
+- Planners are told to keep the wait inside an active Codex turn. A message from a junior planner wakes the planner.
+
+Commands
+- `dootz <planner> next` also shows the waiting messages, and keeps the full text in ~/.dootz/inbox/<name>-last.md. Before, a woken planner saw "Nothing is ready" and slept again.
+- `dootz <me> idea list|show|new|edit|review|comment`: write ideas from Markdown files. Never overwrites a change of somebody else.
+- `ready`, `signals`, `decide` with choices, `answer-for`, `state` (state card), `ask` and `reply` for the coditz chat, and queue commands for planners.
+- One key file for each name in ~/.dootz/keys, so one AI never uses the key of another by mistake.
+
 ## 1.0.5 (25 Dec 2026)
 - Planner `post` accepts `--ask A#` to create a task linked to a chat question.
 
@@ -7,12 +29,6 @@
 - Add `idea link` / `idea unlink` and `lead post --idea` commands for the Ideas board.
 - Add `todos` and `todo` commands to list, create, assign, prioritize, and update Coditz todos.
 - Resolve worker and lane names before sending writes; preserve version checks on updates.
-
-## Next
-- Only the Codex window runs chats. A closed chat is opened there before a wake; with Codex closed the wake waits. dootz starts no app-server any more. Before, a wake after a restart locked the chat ("open in another app").
-- A turn that was cut off (running, but nobody holds the chat) counts as idle, so it can be woken again.
-- `dootz <planner> next` also shows the waiting messages, and keeps the full text in ~/.dootz/inbox/<name>-last.md. Before, a woken planner saw "Nothing is ready" and slept again.
-- `dootz <me> idea list|show|new|edit|review|comment`: write ideas from Markdown files. Never overwrites a change of somebody else.
 
 ## 1.0.3 (23 Dec 2026)
 - Added planner commands for wakes, queue placement, summaries, and task posting options.

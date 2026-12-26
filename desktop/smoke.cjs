@@ -24,7 +24,7 @@ async function main(){
   const api=http.createServer((req,res)=>{
     if(req.method==="POST")writes.push(req.url);
     else reads.push(req.url);
-    const data={"/workers/ada/wake":{id:9,status:"open"},"/wakes?worker=ada":[{worker:"ada",id:9,status:"seen"}],"/health":{ok:true,version:"test",queue:"1"},"/board":{workers},"/live/owner-count":{count:0,stuck:0},"/wakes":[]};
+    const data={"/workers/ada/wake":{id:9,status:"open"},"/wakes?worker=ada":[{worker:"ada",id:9,status:"seen"}],"/health":{ok:true,version:"test",queue:"1"},"/board":{workers,open:[]},"/live/owner-count":{count:0,stuck:0},"/wakes":[]};
     for(const name of ["lead","junior"]){
       data["/workers/"+name+"/wake"]={id:10,status:"open"};
       data["/wakes?worker="+name]=[{worker:name,id:10,status:"sent"}];
@@ -57,6 +57,7 @@ async function main(){
     const click=name=>page.getByRole("button",{name,exact:true}).click();
     await page.getByText("test",{exact:true}).waitFor();
     assert.equal(snap().relay.running,false);
+    await page.getByText("Not active (4)",{exact:true}).click();
     await click("Wake ada");
     await click("Cancel");
     assert.deepEqual(writes,[]);
@@ -80,6 +81,14 @@ async function main(){
       assert.deepEqual(reads.filter(x=>x.startsWith("/wakes?worker=")),["/wakes?worker="+name]);
     }
     console.log("Isolated worker, planner and junior planner controls OK");
+    writes.length=0;
+    await page.getByText("Not active (4)",{exact:true}).click();
+    await click("Wake all");
+    await page.getByText("3 requested · Not confirmed: ben",{exact:true}).waitFor();
+    assert.deepEqual(writes,["ada","ben","lead","junior"].map(name=>"/workers/"+name+"/wake"));
+    assert.equal(await page.locator(".inactive").getAttribute("open"),null);
+    assert.ok(await page.getByRole("button",{name:"Wake all",exact:true}).isDisabled());
+    console.log("One click from collapsed group: one request per eligible person, no retry after failure");
     if(process.argv.includes("--bells-only"))return;
     await click("Start");
     await page.getByText("Running",{exact:true}).first().waitFor();
