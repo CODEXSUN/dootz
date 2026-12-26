@@ -120,7 +120,7 @@ async function checkedReport(url: string, token: string, number: string, args: s
     const file = words.includes("--file") ? words[words.indexOf("--file") + 1] : undefined;
     outcome = checkReport({ text, task, cwd: process.cwd(), file, worktree: worktrees, noCode });
   } catch {
-    outcome = { failures: [], unchecked: "The report checker could not run." };
+    outcome = { failures: [], unchecked: "The report checker could not run.", commits: [] };
   }
   if (outcome.failures.length && !reason) {
     console.error(`Report not sent.\n${outcome.failures.map(line => `- ${line}`).join("\n")}`);
@@ -131,14 +131,14 @@ async function checkedReport(url: string, token: string, number: string, args: s
   if (reason) {
     const findings = outcome.failures.map(line => `- ${line}`).join("\n");
     console.log("Report exception recorded.");
-    return `${text.trimEnd()}\n\nReport not checked by script to completion. Exception: ${reason}${findings ? `\n${findings}` : ""}${outcome.unchecked ? `\n${outcome.unchecked}` : ""}${noCode ? "\nReport declared review-only." : ""}`;
+    return { body: `${text.trimEnd()}\n\nReport not checked by script to completion. Exception: ${reason}${findings ? `\n${findings}` : ""}${outcome.unchecked ? `\n${outcome.unchecked}` : ""}${noCode ? "\nReport declared review-only." : ""}`, commits: outcome.commits };
   }
   if (outcome.unchecked) {
     const notice = `Report not checked by script. ${outcome.unchecked}`;
     console.log(notice);
-    return `${text.trimEnd()}\n\n${notice}${noCode ? "\nReport declared review-only." : ""}`;
+    return { body: `${text.trimEnd()}\n\n${notice}${noCode ? "\nReport declared review-only." : ""}`, commits: outcome.commits };
   }
-  return `${text.trimEnd()}\n\n${noCode ? "Report checked by script as review-only." : "Report checked by script."}`;
+  return { body: `${text.trimEnd()}\n\n${noCode ? "Report checked by script as review-only." : "Report checked by script."}`, commits: outcome.commits };
 }
 
 function printThread(r: Json) {
@@ -290,9 +290,9 @@ async function main(argv: string[]) {
   }
   const kind = KINDS[action ?? ""];
   if (!kind) throw new Error(`Unknown action '${action}'. See: dootz help`);
-  const body = kind === "report" ? await checkedReport(cfg.url, token, n, args.slice(1)) : textArg(args.slice(1));
-  if (body === null) return;
-  const r = await call<Json>(cfg.url, token, "POST", `/threads/${n}/messages`, { kind, body });
+  const sent = kind === "report" ? await checkedReport(cfg.url, token, n, args.slice(1)) : { body: textArg(args.slice(1)) };
+  if (!sent) return;
+  const r = await call<Json>(cfg.url, token, "POST", `/threads/${n}/messages`, { kind, ...sent });
   console.log(`${n} ${kind} sent; thread is ${r.status}`);
 }
 

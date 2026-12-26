@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, matchesGlob, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 type Input = {
@@ -11,7 +11,8 @@ type Input = {
   noCode?: boolean;
   task?: { project: string; instructions: string };
 };
-type Outcome = { failures: string[]; unchecked: string | null };
+export type ReviewCommits = { repo: string; commits: string[] };
+type Outcome = { failures: string[]; unchecked: string | null; commits: ReviewCommits[] };
 const sections = ["Changes", "Commit", "Checks", "Open"];
 const noCommit = /^(?:none|n\/a|-)(?:\s|$)/i;
 const sha = /\b[\da-f]{7,64}\b/gi;
@@ -82,7 +83,7 @@ function repoFor(input: Input, commits: string[]) {
   const root = topLevel(input.cwd);
   if (!root) return null;
   const project = input.task?.project.toLowerCase();
-  if (!project || basename(root).toLowerCase() === project) return root;
+  if (!project) return root;
   if (/^[a-z0-9][a-z0-9_-]*$/.test(project)) {
     for (const folder of ["apps", "devkits", "packages"]) {
       const candidate = join(root, folder, project);
@@ -91,7 +92,8 @@ function repoFor(input: Input, commits: string[]) {
       } catch { /* This workspace does not include this project here. */ }
     }
   }
-  return commits.some(commit => hasCommit(root, commit)) ? root : null;
+  // A workspace worktree may carry the project's own name, so the project folder inside it goes first.
+  return basename(root).toLowerCase() === project || commits.some(commit => hasCommit(root, commit)) ? root : null;
 }
 
 function unregisteredTests(root: string, main: string) {
@@ -112,6 +114,30 @@ function unregisteredTests(root: string, main: string) {
   });
 }
 
+/** The repository's place in the main workspace, such as devkits/coditz, also when called from a worktree. */
+function repoName(root: string) {
+  const common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir");
+  if (common.status !== 0) return null;
+  const main = dirname(resolve(common.stdout.trim()));
+  const isWorkspace = (dir: string) => statSync(join(dir, "pnpm-workspace.yaml"), { throwIfNoEntry: false })?.isFile();
+  for (let dir = dirname(main); dir !== dirname(dir); dir = dirname(dir))
+    if (isWorkspace(dir)) return relative(dir, main).replaceAll("\\", "/");
+  return isWorkspace(main) ? "." : null;
+}
+
+/** Only the final commits: a named commit that another named commit already contains is left out. */
+function finalCommits(roots: string[], commits: string[]): ReviewCommits[] {
+  const parts: ReviewCommits[] = [];
+  for (const root of roots) {
+    const full = [...new Set(commits.map(hash => git(root, "rev-parse", "--verify", "--quiet", `${hash}^{commit}`))
+      .filter(found => found.status === 0).map(found => found.stdout.trim()))];
+    const last = full.filter(hash => !full.some(other => other !== hash && git(root, "merge-base", "--is-ancestor", hash, other).status === 0));
+    const repo = last.length ? repoName(root) : null;
+    if (repo && !parts.some(part => part.repo === repo)) parts.push({ repo, commits: last });
+  }
+  return parts;
+}
+
 export function checkReport(input: Input): Outcome {
   const parts = reportSections(input.text);
   const failures = sections.filter(part => !parts.get(part.toLowerCase())).map(part =>
@@ -129,8 +155,8 @@ export function checkReport(input: Input): Outcome {
     ...(input.file ? [dirname(resolve(input.cwd, input.file))] : []), input.cwd, ...roots,
   ]) : 0;
   if (found < needed) failures.push(`Link ${needed} existing local screenshot${needed === 1 ? "" : "s"} in the report (found ${found}), then rerun the report command.`);
-  if (input.noCode) return { failures, unchecked: input.task ? null : "Task instructions were unavailable." };
-  if (!roots.length) return { failures, unchecked: "The task worktree could not be located. Run from it or pass --worktree." };
+  if (input.noCode) return { failures, commits: [], unchecked: input.task ? null : "Task instructions were unavailable." };
+  if (!roots.length) return { failures, commits: [], unchecked: "The task worktree could not be located. Run from it or pass --worktree." };
   let unchecked = discovered.includes(null) ? "One of the task worktrees could not be located."
     : !input.task ? "Task instructions were unavailable." : null;
   const namedBranch = /\b(?:on\s+(?:branch\s+)?|branch\s+)`?(worktree\/[\w./-]+)/i.exec(commitText)?.[1];
@@ -166,5 +192,5 @@ export function checkReport(input: Input): Outcome {
   if (!discovered.includes(null) && checkedRoots === roots.length) for (const hash of commits) {
     if (!contained.has(hash)) failures.push(`Commit ${hash} is not on a checked task branch: run git log -1 --oneline in the task worktree and correct Commit.`);
   }
-  return { failures, unchecked };
+  return { failures, unchecked, commits: finalCommits(roots, commits) };
 }

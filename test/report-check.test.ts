@@ -56,14 +56,14 @@ test("good report checks are read-only, including the index and ignored local fi
   const index = join(fixture.cwd, ".git", "index");
   const before = readFileSync(index);
   assert.deepEqual(checkReport({ cwd: fixture.cwd, text: report(fixture.current), task: { project: "fixture", instructions: "" } }), {
-    failures: [], unchecked: null,
+    failures: [], unchecked: null, commits: [],
   });
   assert.deepEqual(readFileSync(index), before);
   assert.equal(fixture.git("rev-parse", "HEAD"), fixture.current);
   assert.equal(readFileSync(join(fixture.cwd, "work.txt"), "utf8"), "saved change");
   const markdown = report(fixture.current).replaceAll(/^(\w+): /gm, "## $1\n");
   assert.deepEqual(checkReport({ cwd: fixture.cwd, text: markdown, task: { project: "fixture", instructions: "" } }), {
-    failures: [], unchecked: null,
+    failures: [], unchecked: null, commits: [],
   });
 });
 
@@ -98,7 +98,7 @@ test("a generic test requires registration unless the common runner already cove
   const unregistered = checkReport({ cwd: f.cwd, text: report(f.commit()), task });
   assert.match(unregistered.failures.join("\n"), /Register the new test.*test\/added\.test\.ts/);
   f.write("package.json", '{"scripts":{"test":"node --test test/"}}');
-  assert.deepEqual(checkReport({ cwd: f.cwd, text: report(f.commit()), task }), { failures: [], unchecked: null });
+  assert.deepEqual(checkReport({ cwd: f.cwd, text: report(f.commit()), task }), { failures: [], unchecked: null, commits: [] });
 });
 
 test("all gaps are listed together and fixing the smoke registration and image satisfies the gate", t => {
@@ -120,24 +120,25 @@ test("all gaps are listed together and fixing the smoke registration and image s
     cwd: f.cwd, file: join(f.temp, "report.md"), text: report(commit) + "\n![Evidence](evidence.png)",
     task: { project: "fixture", instructions: "Include a screenshot." },
   });
-  assert.deepEqual(checked, { failures: [], unchecked: null });
+  assert.deepEqual(checked, { failures: [], unchecked: null, commits: [] });
   assert.equal(requestedPictures("No screenshots required.\nChecks: 3 pictures."), 3);
 });
 
 test("a nested app uses its own branch and a missing worktree passes with a visible reason", t => {
   const f = repository(t, true);
   const args = { cwd: f.checkout, text: report(f.current), task: { project: "fixture", instructions: "" } };
-  assert.deepEqual(checkReport(args), { failures: [], unchecked: null });
+  assert.deepEqual(checkReport(args), { failures: [], unchecked: null, commits: [] });
   const missing = checkReport({ ...args, worktree: [join(f.temp, "no-such-folder")] });
   assert.deepEqual(missing.failures, []);
   assert.match(missing.unchecked ?? "", /could not be located/);
   const review = checkReport({ ...args, text: report("none (source review)"), noCode: true, worktree: [join(f.temp, "unused")] });
-  assert.deepEqual(review, { failures: [], unchecked: null });
+  assert.deepEqual(review, { failures: [], unchecked: null, commits: [] });
 });
 
 test("CLI blocks a failed report and submits a marked exception, unchecked report, or no-code review", async t => {
   const f = repository(t);
-  const submissions: string[] = [];
+  const submissions: string[] = [], lists: unknown[] = [];
+  writeFileSync(join(f.temp, "pnpm-workspace.yaml"), "packages: []\n");
   const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (req.method === "GET" && req.url === "/threads/T7")
@@ -146,6 +147,7 @@ test("CLI blocks a failed report and submits a marked exception, unchecked repor
       let body = "";
       for await (const chunk of req) body += chunk;
       submissions.push(JSON.parse(body).body);
+      lists.push(JSON.parse(body).commits);
       return res.end(JSON.stringify({ status: "review" }));
     }
     res.writeHead(404).end("{}");
@@ -182,4 +184,31 @@ test("CLI blocks a failed report and submits a marked exception, unchecked repor
   assert.equal((await run(report(fakeHash), "--because", "The reviewer holds the source checkout")).code, 0);
   assert.match(submissions[3]!, /Exception: The reviewer holds the source checkout/);
   assert.match(submissions[3]!, /Commit .* is not on a checked task branch/);
+  assert.deepEqual(lists[0], [{ repo: "fixture", commits: [f.current] }]);
+  assert.deepEqual(lists[2], []);
+  assert.deepEqual(lists[3], []);
+});
+
+test("a report carries only the final full commit of each repository, named by its place in the main workspace", t => {
+  const f = repository(t, true);
+  writeFileSync(join(f.checkout, "pnpm-workspace.yaml"), "packages: []\n");
+  f.write("more.txt", "second change");
+  const last = f.commit();
+  const text = report(`${last.slice(0, 8)}, built on ${f.current.slice(0, 8)}`);
+  const task = { project: "fixture", instructions: "Send a report." };
+  assert.deepEqual(checkReport({ text, cwd: f.checkout, task }).commits, [{ repo: "apps/fixture", commits: [last] }]);
+
+  f.git("switch", "main");
+  const copy = join(f.temp, "copy", "apps", "fixture");
+  f.git("worktree", "add", copy, "worktree/report-test");
+  assert.deepEqual(checkReport({ text, cwd: copy, task }).commits, [{ repo: "apps/fixture", commits: [last] }]);
+  assert.deepEqual(checkReport({ text: report(fakeHash), cwd: copy, task }).commits, []);
+
+  const sameName = join(f.temp, "fixture"), inside = join(sameName, "apps", "fixture");
+  mkdirSync(sameName);
+  execFileSync("git", ["init", "-b", "main", "--template="], { cwd: sameName, windowsHide: true, stdio: "ignore" });
+  f.git("worktree", "move", copy, join(f.temp, "moved"));
+  mkdirSync(dirname(inside));
+  f.git("worktree", "move", join(f.temp, "moved"), inside);
+  assert.deepEqual(checkReport({ text, cwd: sameName, task }).commits, [{ repo: "apps/fixture", commits: [last] }]);
 });

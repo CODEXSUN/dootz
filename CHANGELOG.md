@@ -1,5 +1,9 @@
 # Changelog: dootz
 
+## 1.3.0 (26 Dec 2026)
+
+- A report also sends the final commit of each repository as data, so IMerge can check every task in review. Older Coditz versions ignore it.
+
 ## 1.2.1 (26 Dec 2026)
 
 - The desktop window names the shared UI package by its folder instead of the old fixed version 1.0.7. The look does not change.
