@@ -1,5 +1,31 @@
 # Changelog: dootz
 
+## Version State
+
+Current version: 2.0.1
+
+Release tag: v-2.0.1
+
+Changelog label: v 2.0.1
+
+Reference: #2.0.1
+
+## v-2.0.1
+
+### [v 2.0.1] 2026-12-27 10:38 pm - Project notes and queued planner messages
+
+#### Database Changes
+
+- Database update: No. Coditz wake mode persistence belongs to its separately reviewed task.
+
+#### App Codebase Changes
+
+- Numbering starts again; before: released CLI 1.4.0 and desktop package 0.1.0. Earlier draft 1.5.0 notes remain below.
+- T451 adds permission-aware project Notes list, show, create and version-guarded edit commands with UTF-8 file input.
+- T462 accepts now-mode wake queuing while a planner is active; stop mode is refused while active work is running because interruption safety is unverified. Queuing is for a later turn, not immediate steering.
+- Commands show one short notice for an unread request from Sundar without marking it read. Joined tests account for the read-only inbox peek.
+- CLI, desktop JSON/native manifests and the native package lock entry agree at 2.0.1. No relay/window restart or desktop installer delivery is included.
+
 ## 1.5.0 (27 Dec 2026)
 
 - Add `note-page list|show|new|edit` for project Notes. Workers can list and show; planners can create and edit with UTF-8 Markdown files and note-version conflict protection.
