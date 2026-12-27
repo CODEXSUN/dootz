@@ -30,7 +30,8 @@ test("todo CLI lists, creates, and updates records with resolved worker and lane
     const method = req.method ?? "GET"; const path = req.url ?? "/";
     seen.push({ method, path, ...(body ? { body } : {}) });
     let value: any;
-    if (path === "/workers") value = [{ id: 9, name: "co9", role: "worker", status: "active" }];
+    if (path === "/me/inbox?peek=1") value = { messages: [] };
+    else if (path === "/workers") value = [{ id: 9, name: "co9", role: "worker", status: "active" }];
     else if (path === "/todos?project=lab&assignee_id=9") value = [{ id: "R12", version: 2, title: "Polish label", project_display: "P8 - Lab", lane: "General", assignee: "co9", priority: 2, status: "doing" }];
     else if (path === "/chat/lanes?project=lab") value = [{ id: 4, name: "Intake" }];
     else if (path === "/todos" && method === "POST") value = { id: "R13" };

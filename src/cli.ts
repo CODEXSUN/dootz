@@ -16,6 +16,7 @@ import { formatHandover, plannerMessages, workerMessages, type HandoverTask } fr
 import { stateCardCommand } from "./state-card.ts";
 import { todoCommand } from "./todos.ts";
 import { checkReport } from "./report-check.ts";
+import { newSundarAskNotice } from "./new-notice.ts";
 
 const HELP = `dootz - coditz messenger (Codex workers)
 
@@ -236,6 +237,7 @@ async function main(argv: string[]) {
   if (action === "answer" && /^S\d+$/i.test(args[0] ?? "")) throw new Error(decisionAnswerNotice);
   const token = getWorkerKey(worker);
   if (!token) throw new Error(`No token for '${worker}'. Join first: dootz join ${worker} <CODE>`);
+  await newSundarAskNotice(worker, token, cfg);
   if (action === "me") { console.log(JSON.stringify(await call(cfg.url, token, "GET", "/me"), null, 2)); return; }
   if (action === "card") {
     await stateCardCommand(args, <T,>(method: string, path: string, body?: unknown) => call<T>(cfg.url, token, method, path, body), console.log);

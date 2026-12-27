@@ -33,7 +33,8 @@ test("idea commands list, show, create, edit with version guard, review, and com
     const body = text ? JSON.parse(text) : undefined;
     seen.push({ method: request.method ?? "GET", path: request.url ?? "/", ...(body ? { body } : {}) });
     let value: any; let status = 200;
-    if (request.url?.startsWith("/ideas?") && request.method === "GET") value = [current];
+    if (request.url === "/me/inbox?peek=1" && request.method === "GET") value = { messages: [] };
+    else if (request.url?.startsWith("/ideas?") && request.method === "GET") value = [current];
     else if (["/ideas/42", "/ideas/improve-onboarding"].includes(request.url ?? "") && request.method === "GET") value = current;
     else if (request.url === "/ideas" && request.method === "POST") { status = 201; value = { ...body, id: 43, slug: "new-idea", status: "plan", version: 1 }; }
     else if (["/ideas/42", "/ideas/improve-onboarding"].includes(request.url ?? "") && request.method === "PATCH") { current = { ...current, ...body, version: current.version + 1 }; value = current; }
@@ -65,10 +66,10 @@ test("idea commands list, show, create, edit with version guard, review, and com
     result = await invoke(["review", "42"]); assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /sent to review/);
     result = await invoke(["comment", "42", "A comment", "with detail"]); assert.equal(result.status, 0, result.stderr);
     result = await invoke(["comment", "42", "A reply", "--reply", "7"]); assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(seen.slice(-2).map((item) => item.body), [{ body: "A comment with detail" }, { body: "A reply", parent_id: 7 }]);
+    assert.deepEqual(seen.filter((item) => item.method === "POST" && item.path === "/ideas/42/comments").map((item) => item.body), [{ body: "A comment with detail" }, { body: "A reply", parent_id: 7 }]);
     result = await invoke(["link", "42", "T7"]); assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /Linked T7 to idea 42/);
     result = await invoke(["unlink", "42", "7"]); assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /Unlinked T7 from idea 42/);
-    assert.deepEqual(seen.slice(-2).map((item) => `${item.method} ${item.path}`), ["POST /ideas/42/links", "DELETE /ideas/42/links/T7"]);
+    assert.deepEqual(seen.filter((item) => item.path !== "/me/inbox?peek=1").slice(-2).map((item) => `${item.method} ${item.path}`), ["POST /ideas/42/links", "DELETE /ideas/42/links/T7"]);
     assert.equal(JSON.parse(readFileSync(join(home, "idea-versions.json"), "utf8"))["zley:42"], 4);
     assert.equal(existsSync(join(home, "idea.md")), true);
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); rmSync(home, { recursive: true, force: true }); }
@@ -87,7 +88,7 @@ test("idea edit stops on a saved version conflict and never sends a write", asyn
   try {
     const result = await run(["zley", "idea", "edit", "9", "--file", join(home, "idea.md")], { ...process.env, CODITZ_URL: url, DOOTZ_HOME: home });
     assert.equal(result.status, 1); assert.match(result.stderr, /cdz at 2026-12-24T12:34:00Z/);
-    assert.deepEqual(seen, ["GET /ideas/9"]);
+    assert.deepEqual(seen, ["GET /me/inbox?peek=1", "GET /ideas/9"]);
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -114,6 +115,6 @@ test("what one worker has read never counts for another; wrong options and wrong
     writeFileSync(file, Buffer.from("\uFEFFhello", "utf16le"));
     const encoding = await invoke("co1", "idea", "new", "X", "--file", file);
     assert.equal(encoding.status, 1); assert.match(encoding.stderr, /not UTF-8/);
-    assert.deepEqual(seen, []);
+    assert.deepEqual(seen, ["GET /me/inbox?peek=1", "GET /me/inbox?peek=1"]);
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); rmSync(home, { recursive: true, force: true }); }
 });
