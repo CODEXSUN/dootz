@@ -3,7 +3,23 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { plannerMessages, workerMessages } from "../src/next.ts";
+import { formatHandover, formatWarnings, plannerMessages, workerMessages } from "../src/next.ts";
+
+test("handover text is first-class and omits details for unreadable predecessors", () => {
+  const text = formatHandover([
+    { number: "T366", title: "Public work", may_read: true, commit: "coditz abc123", report: "Done and checked." },
+    { number: "T365", title: "Private work", may_read: false },
+  ]);
+  assert.match(text, /^Finished tasks before this one:/);
+  assert.match(text, /T366: Public work[\s\S]*Commit: coditz abc123[\s\S]*Report: Done and checked\./);
+  assert.match(text, /T365: Private work/);
+  assert.ok(!text.includes("Commit: none recorded\n  Report") || !text.includes("Private work\n  Commit"));
+});
+
+test("multiple warnings are printed as one plain word list", () => {
+  assert.equal(formatWarnings(["co3 cannot open #95: put the needed text into the task", "co3 cannot open #96: put the needed text into the task"]),
+    "Warnings:\n- co3 cannot open #95: put the needed text into the task\n- co3 cannot open #96: put the needed text into the task");
+});
 
 const api = (role: string, messages: unknown[], calls: string[] = []) => async <T>(_method: string, path: string) => {
   calls.push(path);

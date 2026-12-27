@@ -1,5 +1,13 @@
 # dootz
 
+## Task dependencies and handovers
+
+Use `dootz lead after T367 T366` to make T367 wait for T366, or `dootz lead after T367 --remove T366` to remove that link. Multiple `after` and `--remove` operations preserve other links. To change an active task before it has a report, add `--park`; the task returns to open and keeps its branch.
+
+When posting a task brief that says to wait for a predecessor, link that task with `--after T366`. Use `--no-wait` when the wording is informational and should not block the task. If an assigned worker cannot read a referenced Idea, the command prints a warning to put the needed text into the task.
+
+After linked predecessors close, `dootz <worker> next` includes each readable predecessor's title, commit, and up to 600 characters of its report once for that offer.
+
 The messenger between **coditz** and AI workers. The name comes from Tamil *thoothu* (messenger) plus the z of coditz.
 It binds each worker to its own Codex chat, relays coditz messages into that chat, and gives workers a small CLI. It supports Codex now; other tools get adapters later.
 

@@ -40,7 +40,7 @@ test("planner queue commands call coditz with the expected output", async () => 
       : request.url === "/queue?worker=co1" ? { mode: "1", queues: [{ worker: "co1", now: [{ number: "T7", title: "Current task", status: "working" }], tasks: [{ number: "T8", state: "ready", priority: 2, title: "Next task", reason: "" }, { number: "T9", state: "blocked", priority: 3, title: "Later task", reason: "after T8 (open)" }] }] }
       : request.url === "/prompts/next-code" ? { code: "P123" }
       : request.url === "/prompts" ? { uuid: "prompt-1" }
-      : request.url === "/threads" ? { number: "T20" }
+      : request.url === "/threads" ? { number: "T20", warnings: ["co1 cannot open #95: put the needed text into the task", "co1 cannot open #96: put the needed text into the task"] }
       : request.url === "/ideas/31/tasks" ? { number: "T21" }
       : request.url?.endsWith("/resend") ? { id: 8, status: "open" }
       : { id: 1, worker: "co1", status: "open", reason: "requested" };
@@ -73,8 +73,10 @@ test("planner queue commands call coditz with the expected output", async () => 
     await run(["queue", "--worker", "co1", "--json"]);
     await run(["place", "T8", "--end"]);
     await run(["place", "T8", "--end", "--worker", "co1", "--release"]);
+    await run(["after", "T8", "T3"]);
+    await run(["after", "T8", "--remove", "T2", "--park"]);
     await run(["post", "--project", "p", "--title", "Task", "--worker", "co1", "--file", promptFile, "--after", "T2,T3", "--priority", "2", "--hold"]);
-    await run(["post", "--project", "p", "--title", "Question task", "--worker", "co1", "--file", promptFile, "--ask", "A33"]);
+    await run(["post", "--project", "p", "--title", "Question task", "--worker", "co1", "--file", promptFile, "--ask", "A33", "--no-wait"]);
     await assert.rejects(() => run(["post", "--project", "p", "--title", "Bad ask", "--worker", "co1", "--file", promptFile, "--ask", "33"]), /--ask must be a chat question/);
     await run(["post", "--project", "p", "--title", "Idea task", "--worker", "co1", "--file", promptFile, "--idea", "31"]);
   } finally {
@@ -92,6 +94,7 @@ test("planner queue commands call coditz with the expected output", async () => 
     "POST /workers/co1/wake", "POST /threads/8/resend", "POST /deliveries/9/resend", "GET /wakes?worker=co1",
     "POST /wakes/7/stop", "PATCH /workers/co1/wakes", "PATCH /threads/8/queue", "GET /wakes/needed",
     "GET /me/summary", "GET /queue?worker=co1", "GET /queue?worker=co1", "PATCH /threads/8/queue", "PATCH /threads/8/queue",
+    "PATCH /threads/8/queue", "PATCH /threads/8/queue",
     "GET /prompts/next-code", "POST /prompts", "POST /threads", "PATCH /prompts/prompt-1",
     "GET /prompts/next-code", "POST /prompts", "POST /threads", "PATCH /prompts/prompt-1", "POST /ideas/31/tasks",
   ]);
@@ -100,13 +103,13 @@ test("planner queue commands call coditz with the expected output", async () => 
   assert.deepEqual(seen[6]?.body, { hold: false });
   assert.deepEqual(seen[11]?.body, { before: null });
   assert.deepEqual(seen[12]?.body, { before: null, worker: "co1", hold: false });
-  assert.deepEqual(seen[15]?.body, {
-    project: "p", title: "Task", prompt: "P123", worker: "co1", after: ["T2", "T3"], priority: 2, hold: true,
+  assert.deepEqual(seen[17]?.body, {
+    project: "p", title: "Task", prompt: "P123", worker: "co1", brief: "Implement T{T} using {CODE}.", after: ["T2", "T3"], priority: 2, hold: true,
   });
-  assert.deepEqual(seen[19]?.body, {
-    project: "p", title: "Question task", prompt: "P123", worker: "co1", ask: "A33",
+  assert.deepEqual(seen[21]?.body, {
+    project: "p", title: "Question task", prompt: "P123", worker: "co1", brief: "Implement T{T} using {CODE}.", no_wait: true, ask: "A33",
   });
-  assert.deepEqual(seen[21]?.body, { project: "p", title: "Idea task", worker: "co1", body: "Implement T{T} using {CODE}." });
+  assert.deepEqual(seen[23]?.body, { project: "p", title: "Idea task", worker: "co1", body: "Implement T{T} using {CODE}." });
   assert.ok(output.includes("1 co1 open: requested"));
   assert.ok(output.includes("8 open: resent T8"));
   assert.ok(output.includes("8 open: resent d9"));
@@ -121,9 +124,12 @@ test("planner queue commands call coditz with the expected output", async () => 
   assert.ok(output.includes("  T9 blocked p3 Later task — after T8 (open)"));
   assert.ok(output.some((line) => line.includes('"mode": "1"')));
   assert.ok(output.filter((line) => line === "T8: placed").length === 2);
+  assert.ok(output.includes("T8: waits for T3"));
+  assert.ok(output.includes("T8: no longer waits for T2 (parked; branch kept)"));
   assert.ok(output.includes("P123 T20 -> co1: Task"));
   assert.ok(output.includes("P123 T20 -> co1: Question task"));
   assert.ok(output.includes("T21 -> co1: Idea task (idea 31)"));
+  assert.ok(output.includes("Warnings:\n- co1 cannot open #95: put the needed text into the task\n- co1 cannot open #96: put the needed text into the task"));
   assert.equal(seen.some((item) => item.method === "PATCH" && item.path === "/threads/20/queue"), false);
 });
 

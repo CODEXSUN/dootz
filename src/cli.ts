@@ -11,7 +11,7 @@ import { idea as ideaCommand } from "./idea.ts";
 import { parseWatchOptions, watchPlanner } from "./watch.ts";
 import { chatAskCommand } from "./chat-asks.ts";
 import { decideHelp, decisionAnswerNotice } from "./signals.ts";
-import { plannerMessages, workerMessages } from "./next.ts";
+import { formatHandover, plannerMessages, workerMessages, type HandoverTask } from "./next.ts";
 import { stateCardCommand } from "./state-card.ts";
 import { todoCommand } from "./todos.ts";
 import { checkReport } from "./report-check.ts";
@@ -144,6 +144,9 @@ async function checkedReport(url: string, token: string, number: string, args: s
 function printThread(r: Json) {
   const t = r.thread as Json | null;
   if (!t) { console.log(r.hint ?? "Nothing assigned."); return; }
+  const handover = Array.isArray(t.handover) ? t.handover as unknown as HandoverTask[] : [];
+  const handoverText = formatHandover(handover);
+  if (handoverText) console.log(`${handoverText}\n`);
   console.log(`${t.number} [${t.status}] ${t.title}  (project ${t.project}, worker ${t.worker ?? "anyone"})`);
   if (t.prompt) console.log(`\n--- prompt ${t.prompt} ${t.prompt_title ?? ""} ---\n${t.prompt_body ?? ""}`);
   const msgs = (t.messages as Json[]) ?? [];

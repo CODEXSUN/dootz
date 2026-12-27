@@ -7,6 +7,7 @@ import { call, type Json } from "./coditz.ts";
 import { deliverCodex, findChatByText } from "./codex.ts";
 import { getLeadKey, loadConfig, saveLeadKey } from "./config.ts";
 import { SIGNAL_COMMANDS, decisionAnswerNotice, signalCommand } from "./signals.ts";
+import { formatWarnings } from "./next.ts";
 
 // project code -> repo folder, worktree folder, checks. Extend as repos are added.
 const REPOS: Record<string, { root: string; wt: string; checks: string[] }> = {
@@ -22,7 +23,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function flags(args: string[]) {
   const out: Record<string, string> = {};
   const rest: string[] = [];
-  const booleanFlags = new Set(["end", "hold", "json", "quiet", "release", "warm"]);
+  const booleanFlags = new Set(["end", "hold", "json", "no-wait", "park", "quiet", "release", "warm"]);
   for (let i = 0; i < args.length; i++) {
     if (!args[i].startsWith("--")) { rest.push(args[i]); continue; }
     const key = args[i].slice(2);
@@ -41,6 +42,13 @@ const textOf = (f: Record<string, string>, rest: string[]) => {
   return t;
 };
 
+function printWarnings(value: Json) {
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? value.warnings : undefined;
+  const warnings = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : [];
+  const text = formatWarnings(warnings);
+  if (text) console.log(text);
+}
+
 type Worker = { name: string; role: string; state: string; bound: boolean; last_seen_at: string | null; chat_id?: string | null; thread?: Json | null };
 
 export const LEAD_HELP = `Lead (sundar / zley) - one command per chore:
@@ -50,6 +58,8 @@ export const LEAD_HELP = `Lead (sundar / zley) - one command per chore:
   dootz lead ping [all|<worker...>]              round-trip check with timing
   dootz lead say <worker> <text|--file f>        message to a worker or planner, and wake him (--quiet: no wake)
   dootz lead post --project p --title t --worker w --file prompt.md [--idea 31 | --ask A33]
+  dootz lead post ... [--after T12,T18] [--no-wait]
+  dootz lead after T367 T366 [--park] | after T367 --remove T366 [--park]
                                                  new prompt and thread, or create a task from an idea
   dootz lead post ... --warm                     also create worktree + install before delivery
   dootz lead gate <T#>                           run checks on the thread branch: green -> squash merge + close, red -> rework
@@ -59,7 +69,7 @@ export const LEAD_HELP = `Lead (sundar / zley) - one command per chore:
 
 /** Commands a planner / junior planner may run under its own name: dootz <me> <cmd>. */
 export const PLANNER_COMMANDS = [
-  "board", "post", "say", "thread", "close", "rework", "reopen", "unassign", "cancel",
+  "board", "post", "after", "say", "thread", "close", "rework", "reopen", "unassign", "cancel",
   "wake", "resend", "stop", "hold", "unhold", "needs", "summary", "queue", "place",
   ...SIGNAL_COMMANDS,
 ];
@@ -181,6 +191,21 @@ export async function lead(args: string[], as?: { token: string; name: string })
     return;
   }
 
+  if (cmd === "after") {
+    const { f, rest: args } = flags(rest);
+    const thread = args[0];
+    const predecessor = f.remove || args[1];
+    if (!thread || !/^T?\d+$/i.test(thread) || !predecessor || !/^T?\d+$/i.test(predecessor))
+      throw new Error("usage: dootz <planner> after T367 T366 | after T367 --remove T366 [--park]");
+    if (f.remove && args[1]) throw new Error("put the dependency only after --remove");
+    const body: Record<string, unknown> = f.remove ? { remove_after: [predecessor] } : { add_after: [predecessor] };
+    if (f.park) body.park = true;
+    const result = await api<Json>("PATCH", `/threads/${thread.replace(/^T/i, "")}/queue`, body);
+    console.log(`${thread}: ${f.remove ? `no longer waits for ${predecessor}` : `waits for ${predecessor}`}${f.park ? " (parked; branch kept)" : ""}`);
+    printWarnings(result);
+    return;
+  }
+
   if (cmd === "place") {
     const [thread, ...options] = rest;
     if (!thread || !/^T?\d+$/i.test(thread)) throw new Error("usage: dootz <planner> place T# --before T# | --end | --worker w | --release");
@@ -192,8 +217,9 @@ export async function lead(args: string[], as?: { token: string; name: string })
     if (f.end) body.before = null;
     if (f.worker) body.worker = f.worker;
     if (f.release) body.hold = false;
-    await api("PATCH", `/threads/${thread.replace(/^T/i, "")}/queue`, body);
+    const result = await api<Json>("PATCH", `/threads/${thread.replace(/^T/i, "")}/queue`, body);
     console.log(`${thread}: placed`);
+    printWarnings(result);
     return;
   }
 
@@ -251,19 +277,21 @@ export async function lead(args: string[], as?: { token: string; name: string })
       if (!Number.isInteger(priority) || priority < 1 || priority > 5) throw new Error("--priority must be a whole number from 1 to 5");
     }
     if ("ask" in f && !/^A[1-9]\d*$/i.test(f.ask)) throw new Error("--ask must be a chat question like A33");
+    const brief = readFileSync(f.file, "utf8");
     if (f.idea) {
       if (f.ask) throw new Error("--ask cannot be combined with --idea");
       if (f.warm || f.hold) throw new Error("--warm and --hold cannot be combined with --idea");
-      const body = readFileSync(f.file, "utf8");
       const task = await api<Json>("POST", `/ideas/${encodeURIComponent(f.idea)}/tasks`, {
         project: f.project,
         title: f.title,
         worker: f.worker,
         ...(after ? { after } : {}),
         ...(priority === undefined ? {} : { priority }),
-        body,
+        body: brief,
+        ...(f["no-wait"] ? { no_wait: true } : {}),
       });
       console.log(`${task.number} -> ${f.worker}: ${f.title} (idea ${f.idea})`);
+      printWarnings(task);
       return;
     }
     const { code } = await api<{ code: string }>("GET", "/prompts/next-code");
@@ -285,14 +313,17 @@ export async function lead(args: string[], as?: { token: string; name: string })
       title: f.title,
       prompt: code,
       worker: f.worker,
+      brief,
+      ...(f["no-wait"] ? { no_wait: true } : {}),
       ...(after ? { after } : {}),
       ...(priority === undefined ? {} : { priority }),
       ...(f.hold ? { hold: true } : {}),
       ...(f.ask ? { ask: f.ask.toUpperCase() } : {}),
     });
-    const body = readFileSync(f.file, "utf8").replaceAll("{T}", String(t.number).slice(1)).replaceAll("{CODE}", code) + warm;
+    const body = brief.replaceAll("{T}", String(t.number).slice(1)).replaceAll("{CODE}", code) + warm;
     await api("PATCH", `/prompts/${prompt.uuid}`, { body, status: "sent" });
     console.log(`${code} ${t.number} -> ${f.worker}: ${f.title}`);
+    printWarnings(t);
     return;
   }
 

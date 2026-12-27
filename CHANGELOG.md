@@ -1,5 +1,10 @@
 # Changelog: dootz
 
+## 1.4.0 (27 Dec 2026)
+
+- `post` checks the brief for explicit wait instructions and supports `--no-wait`; inaccessible Idea references produce a task-text warning.
+- `lead after T367 T366` adds a dependency; `lead after T367 --remove T366` removes one. Add `--park` to return an active unreported task to open. `next` shows readable predecessor reports and commits once per offer.
+
 ## 1.3.0 (26 Dec 2026)
 
 - A report also sends the final commit of each repository as data, so IMerge can check every task in review. Older Coditz versions ignore it.

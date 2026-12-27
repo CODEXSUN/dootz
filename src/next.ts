@@ -34,6 +34,21 @@ type CallWithBody = <T>(method: string, path: string, body?: unknown) => Promise
 const DIRECT = ["nudge", "note"];
 const FRESH_HOURS = 12;
 
+export type HandoverTask = { number: string; title: string; may_read: boolean; commit?: string | null; report?: string | null; report_truncated?: boolean };
+export function formatHandover(tasks: HandoverTask[]) {
+  if (!tasks.length) return "";
+  const lines = ["Finished tasks before this one:"];
+  for (const task of tasks) {
+    lines.push(`- ${task.number}: ${task.title}`);
+    if (!task.may_read) continue;
+    lines.push(`  Commit: ${task.commit || "none recorded"}`);
+    lines.push(`  Report: ${task.report || "No report text found."}${task.report_truncated ? "…" : ""}`);
+  }
+  return lines.join("\n");
+}
+
+export const formatWarnings = (warnings: string[]) => warnings.length ? `Warnings:\n${warnings.map((warning) => `- ${warning}`).join("\n")}` : "";
+
 /**
  * Waiting messages of a worker, shown by `next` beside his task. Without them a woken worker says "nothing is ready"
  * while somebody waits for his answer. Older ones are not shown as work: they are only counted.
