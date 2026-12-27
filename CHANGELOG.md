@@ -1,5 +1,9 @@
 # Changelog: dootz
 
+## 1.5.0 (27 Dec 2026)
+
+- Add `note-page list|show|new|edit` for project Notes. Workers can list and show; planners can create and edit with UTF-8 Markdown files and note-version conflict protection.
+
 ## 1.4.0 (27 Dec 2026)
 
 - `post` checks the brief for explicit wait instructions and supports `--no-wait`; inaccessible Idea references produce a task-text warning.

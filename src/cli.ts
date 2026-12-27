@@ -8,6 +8,7 @@ import { getRelayKey, getWorkerKey, listWorkerKeys, loadConfig, saveConfig, save
 import { LEAD_HELP, lead, PLANNER_COMMANDS } from "./lead.ts";
 import { relay } from "./relay.ts";
 import { idea as ideaCommand } from "./idea.ts";
+import { notePage } from "./note-page.ts";
 import { parseWatchOptions, watchPlanner } from "./watch.ts";
 import { chatAskCommand } from "./chat-asks.ts";
 import { decideHelp, decisionAnswerNotice } from "./signals.ts";
@@ -42,6 +43,9 @@ Worker (run inside your own Codex chat):
   dootz <worker> note <T#> <text>
   dootz <worker> raw <speaker> <text>  (planners: record the owner's exact words)
   dootz <planner> idea list|show|new|edit|review|comment ...  write and manage ideas
+  dootz <name> note-page list [--project p] | show <uuid|short>
+  dootz <planner> note-page new --project p --title "..." --file f | edit <uuid|short> --file f [--title "..."]
+                                   workers can list and show notes; planners can also create and edit
   dootz <name> todos [--project p] [--mine]  list small todos
   dootz <planner> todo add <project> "<text>" [--priority n] [--to worker] [--lane name]
   dootz <name> todo R# <status> [note] | --to <worker> --priority n
@@ -267,6 +271,7 @@ async function main(argv: string[]) {
     return;
   }
   if (action === "idea") { await ideaCommand(args, token, cfg, worker!); return; }
+  if (action === "note-page") { await notePage(args, token, cfg); return; }
   if (action === "todos") { await todoCommand([action, ...args], token, cfg, worker!); return; }
   if (action === "todo") { await todoCommand(args, token, cfg, worker!); return; }
   if (["asks", "reply", "propose", "cannot", "say-chat"].includes(action ?? "") || (action === "ask" && /^A\d+$/i.test(args[0] ?? ""))) {
