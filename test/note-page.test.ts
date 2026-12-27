@@ -99,6 +99,6 @@ test("note edit reports a concurrent version conflict without retrying the write
   try {
     const result = await run(["zley", "note-page", "edit", note.uuid, "--file", file], { ...process.env, CODITZ_URL: url, DOOTZ_HOME: home });
     assert.equal(result.status, 1); assert.match(result.stderr, /changed while you were editing.*Nothing was overwritten/);
-    assert.deepEqual(seen, ["GET /me", `GET /notes/${note.uuid}`, `PATCH /notes/${note.uuid}`]);
+    assert.deepEqual(seen, ["GET /me/inbox?peek=1", "GET /me", `GET /notes/${note.uuid}`, `PATCH /notes/${note.uuid}`]);
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); rmSync(home, { recursive: true, force: true }); }
 });
