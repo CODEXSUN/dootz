@@ -1,5 +1,11 @@
 # Changelog: dootz
 
+## Unreleased
+
+### App Codebase Changes
+
+- T452 adds read-only project, table, module and API commands. Task starts direct workers to read the project card before asking.
+
 ## Version State
 
 Current version: 2.0.1

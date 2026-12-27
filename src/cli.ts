@@ -9,6 +9,7 @@ import { LEAD_HELP, lead, PLANNER_COMMANDS } from "./lead.ts";
 import { relay } from "./relay.ts";
 import { idea as ideaCommand } from "./idea.ts";
 import { notePage } from "./note-page.ts";
+import { projectCommand } from "./project.ts";
 import { parseWatchOptions, watchPlanner } from "./watch.ts";
 import { chatAskCommand } from "./chat-asks.ts";
 import { decideHelp, decisionAnswerNotice } from "./signals.ts";
@@ -45,6 +46,7 @@ Worker (run inside your own Codex chat):
   dootz <worker> raw <speaker> <text>  (planners: record the owner's exact words)
   dootz <planner> idea list|show|new|edit|review|comment ...  write and manage ideas
   dootz <name> note-page list [--project p] | show <uuid|short>
+  dootz <name> project <code> | tables <code> | table <code> <name> | modules <code> | apis <code> <module>
   dootz <planner> note-page new --project p --title "..." --file f | edit <uuid|short> --file f [--title "..."]
                                    workers can list and show notes; planners can also create and edit
   dootz <name> todos [--project p] [--mine]  list small todos
@@ -153,6 +155,7 @@ function printThread(r: Json) {
   const handoverText = formatHandover(handover);
   if (handoverText) console.log(`${handoverText}\n`);
   console.log(`${t.number} [${t.status}] ${t.title}  (project ${t.project}, worker ${t.worker ?? "anyone"})`);
+  console.log(`First: dootz ${t.worker ?? "<name>"} project ${t.project}`);
   if (t.prompt) console.log(`\n--- prompt ${t.prompt} ${t.prompt_title ?? ""} ---\n${t.prompt_body ?? ""}`);
   const msgs = (t.messages as Json[]) ?? [];
   if (msgs.length) {
@@ -274,6 +277,10 @@ async function main(argv: string[]) {
   }
   if (action === "idea") { await ideaCommand(args, token, cfg, worker!); return; }
   if (action === "note-page") { await notePage(args, token, cfg); return; }
+  if (["project", "tables", "table", "modules", "apis"].includes(action ?? "")) {
+    await projectCommand(action!, args, (method, path, body) => call(cfg.url, token, method, path, body), worker!, console.log);
+    return;
+  }
   if (action === "todos") { await todoCommand([action, ...args], token, cfg, worker!); return; }
   if (action === "todo") { await todoCommand(args, token, cfg, worker!); return; }
   if (["asks", "reply", "propose", "cannot", "say-chat"].includes(action ?? "") || (action === "ask" && /^A\d+$/i.test(args[0] ?? ""))) {
