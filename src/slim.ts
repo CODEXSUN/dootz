@@ -3,7 +3,7 @@
 import type { Json } from "./coditz.ts";
 import { type ChatOwner, type ChatState, DesktopUnavailable } from "./codex.ts";
 
-export type Wake = { id: number; worker: string; tool: string; chat_id: string; cwd: string; line: string };
+export type Wake = { id: number; worker: string; tool: string; chat_id: string; cwd: string; line: string; mode?: "normal" | "now" | "stop" };
 export type WakeResult = "sent" | "failed" | "busy";
 export type SlimDeps = {
   api: <T = Json>(method: string, path: string, body?: unknown) => Promise<T>;
@@ -23,7 +23,10 @@ export function createSlim(d: SlimDeps) {
     const chat = d.chatState(w.chat_id);
     if (chat.state === "unknown") return { status: "failed", detail: "chat not found on this computer" };
     const owner = d.chatOwner(w.chat_id);
-    if (chat.state === "running" && !cutOff(chat, owner)) return { status: "busy", detail: "chat is busy" };
+    if (chat.state === "running" && !cutOff(chat, owner)) {
+      if (w.mode === "stop") return { status: "failed", detail: "stop mode is unsupported: interrupt safety is not verified; active work was left alone" };
+      if (w.mode !== "now") return { status: "busy", detail: "chat is busy" };
+    }
     if (owner === "unknown") return { status: "failed", detail: "chat owner unknown: not touched" };
     try {
       const detail = await d.deliver(w.chat_id, w.line, w.cwd);

@@ -39,6 +39,26 @@ test("busy, unknown chat, unknown owner, other tool: chat not touched, true answ
   }
 });
 
+test("now mode queues once into a held running chat; normal stays busy", async () => {
+  const running = () => ({ state: "running" as const, quietSec: 30, lastAt: 1 });
+  const now = setup({ wakes: [{ ...w(11), mode: "now" }], chatState: running });
+  await now.slim.round(0);
+  assert.deepEqual(now.sent, ["[coditz] T11"]);
+  assert.deepEqual(now.posts, [["/wakes/11", { status: "sent", detail: "queued" }]]);
+
+  const normal = setup({ wakes: [{ ...w(12), mode: "normal" }], chatState: running });
+  await normal.slim.round(0);
+  assert.deepEqual(normal.sent, []);
+  assert.deepEqual(normal.posts, [["/wakes/12", { status: "busy", detail: "chat is busy" }]]);
+});
+
+test("stop mode is refused while active work may be lost", async () => {
+  const t = setup({ wakes: [{ ...w(13), mode: "stop" }], chatState: () => ({ state: "running", quietSec: 30, lastAt: 1 }) });
+  await t.slim.round(0);
+  assert.deepEqual(t.sent, []);
+  assert.deepEqual(t.posts, [["/wakes/13", { status: "failed", detail: "stop mode is unsupported: interrupt safety is not verified; active work was left alone" }]]);
+});
+
 test("a failure is answered once and never tried again; one bad chat does not stop the others", async () => {
   let n = 0;
   const t = setup({ wakes: [w(1), w(2, "co2")], deliver: async (c) => { n++; if (c === "chat-co1") throw new Error("codex broke"); return "queued"; } });

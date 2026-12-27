@@ -134,14 +134,15 @@ test("CLI handles old servers and cannot answer decisions; watch prints answers"
     assert.match((await run(["decide", "Which?", "--project", "p"])).out, /S12 waits for sundar/);
     assert.match((await run(["signals"])).out, /S12 \[open\] decision Which\?/);
     assert.match((await run(["withdraw", "S12"])).out, /S12 withdrawn/);
-    assert.deepEqual(seen.slice(-3), [
+    assert.deepEqual(seen.filter(item => item.path !== "/me/inbox?peek=1").slice(-3), [
       { method: "POST", path: "/signals", body: { kind: "decision", text: "Which?", project: "p" } },
       { method: "GET", path: "/signals?state=open", body: null },
       { method: "POST", path: "/signals/12/close", body: { state: "withdrawn" } },
     ]);
     const count = requests;
     assert.equal((await run(["ready", "../outside", "abc1234", "Review"])).code, 1);
-    assert.equal(requests, count);
+    assert.equal(requests, count + 1, "every named command checks the read-only inbox peek before running");
+    assert.deepEqual(seen.at(-1), { method: "GET", path: "/me/inbox?peek=1", body: null });
     assert.equal(plannerNeedsMessage({ kind: "nudge", created_by: "sundar" }, "owner"), true);
     const line = formatWatchBatch("zley", [{ kind: "nudge", thread: null, worker: "sundar", title: "", body: "sundar answered S12: Use the smaller option.", fullText: true }]);
     assert.doesNotMatch(formatWatchBatch("zley", [{ kind: "nudge", thread: null, worker: "co1", title: "", body: "sundar answered S12: yes", fullText: true }]), /^nudge S12/, "others cannot speak for sundar");
