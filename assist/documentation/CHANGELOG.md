@@ -21,6 +21,8 @@ Reference: #2.0.2
 #### App Codebase Changes
 
 - Bumped Dootz to 2.0.2.
+- Aligned the desktop package, Tauri, Cargo package and own Cargo lock version to the same release.
+- Aligned the desktop package, Tauri, Cargo package and own Cargo lock version to the same release.
 - Added read-only project card, table list, table field, module and API commands with Coditz project access checks.
 - New task starts tell workers to read the project card before asking project questions.
 
