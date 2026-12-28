@@ -73,6 +73,7 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
     const [api,web]=ports.map(s=>(s.address() as {port:number}).port) as [number,number];
     for(const socket of ports) { socket.close(); await once(socket,"close"); }
     for(const path of ["api/src","node_modules/tsx","node_modules/vite/bin"])mkdirSync(join(home,path),{recursive:true});
+    writeFileSync(join(home,"package.json"),'{"type":"commonjs"}');
     writeFileSync(join(home,"node_modules/tsx/index.js"),"");
     const serve=(port:number)=>"require('node:http').createServer((_,res)=>res.end(JSON.stringify({ok:true}))).listen("+port+",'127.0.0.1')";
     writeFileSync(join(home,"api/src/server.ts"),serve(api));
@@ -83,6 +84,39 @@ test("desktop CLI with isolated homes and fake coditz", async t=>{
       assert.ok((await fetch("http://127.0.0.1:"+api+"/health")).ok);
     }finally{await started.stop();}
     assert.equal((await snapshot()).coditz.ok,true);
+  });
+  await t.test("production mode starts and restarts both ports through one child",async()=>{
+    const ports=await Promise.all([0,1].map(async()=>{
+      const socket=createServer();
+      socket.listen(0,"127.0.0.1");
+      await once(socket,"listening");
+      return socket;
+    }));
+    const [api,web]=ports.map(s=>(s.address() as {port:number}).port) as [number,number];
+    for(const socket of ports) { socket.close(); await once(socket,"close"); }
+    writeFileSync(join(home,"api/src/server.ts"),`
+      for(const port of [${api},${web}]) {
+        require("node:http").createServer((_,res)=>res.end(JSON.stringify({ok:true,pid:process.pid}))).listen(port,"127.0.0.1");
+      }
+    `);
+    writeFileSync(join(home,"node_modules/vite/bin/vite.js"),"throw new Error('Vite must not launch');");
+    const read=async(port:number)=>(await fetch("http://127.0.0.1:"+port+"/health")).json() as Promise<{pid:number}>;
+    const previous=process.env.CODITZ_PUBLIC_ORIGIN;
+    process.env.CODITZ_PUBLIC_ORIGIN="https://coditz.codexsun.com";
+    let started:Awaited<ReturnType<typeof services>>|undefined;
+    try{
+      started=await services(home,api,web);
+      const before=(await read(api)).pid;
+      assert.equal((await read(web)).pid,before);
+      assert.match(await started.restart("web"),/^OK /);
+      const after=(await read(api)).pid;
+      assert.notEqual(after,before);
+      assert.equal((await read(web)).pid,after);
+    }finally{
+      if(previous===undefined)delete process.env.CODITZ_PUBLIC_ORIGIN;
+      else process.env.CODITZ_PUBLIC_ORIGIN=previous;
+      await started?.stop();
+    }
   });
   await t.test("safe fields, closed Codex, 20 wakes",async()=>{
     const s = await snapshot();

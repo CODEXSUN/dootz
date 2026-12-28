@@ -23,9 +23,11 @@ async function free(port:number) {
 
 export async function services(dir:string,api=5500,web=5000,notify=(message:string)=>{void message;}) {
   const ports={api,web};
+  const sharedWeb=Boolean(process.env.CODITZ_PUBLIC_ORIGIN);
+  const processes:readonly Part[]=sharedWeb?["api"]:parts;
   const children=new Map<Part,ChildProcess>();
   let closed=false,busy=false;
-  const missing=()=>parts.filter(p=>!children.has(p));
+  const missing=()=>processes.filter(p=>!children.has(p));
   async function stopOne(part:Part){
     const child=children.get(part);
     if (!child) return;
@@ -38,7 +40,7 @@ export async function services(dir:string,api=5500,web=5000,notify=(message:stri
   }
   async function stop(){
     closed=true;
-    await Promise.all(parts.map(stopOne));
+    await Promise.all(processes.map(stopOne));
   }
   function start(part:Part){
     if(closed) throw new Error("Window closed");
@@ -56,24 +58,26 @@ export async function services(dir:string,api=5500,web=5000,notify=(message:stri
     child.once("error",dropped);
   }
   async function answers(part:Part) {
-    const child=children.get(part);
+    const owner=sharedWeb?"api":part;
+    const child=children.get(owner);
     if(!child)return false;
     try{
       const path=part==="api"?"/health":"/";
       const r=await fetch("http://127.0.0.1:"+ports[part]+path,{redirect:"error",signal:AbortSignal.timeout(650)});
       const ok=part==="api"?r.ok && (await r.json() as {ok?:boolean}).ok===true:r.ok;
       if(part==="web") await r.body?.cancel();
-      return ok && children.get(part)===child;
+      return ok && children.get(owner)===child;
     }catch{return false;}
   }
   async function launch(requested:readonly Part[]){
-    await Promise.all(requested.map(p=>free(ports[p])));
+    const checks=sharedWeb?parts:requested;
+    await Promise.all(checks.map(p=>free(ports[p])));
     if(closed)throw new Error("Window closed");
     try{
       requested.forEach(start);
       const deadline=Date.now()+30000;
       while(Date.now()<deadline && requested.every(p=>children.has(p))){
-        if((await Promise.all(requested.map(answers))).every(Boolean))return;
+        if((await Promise.all(checks.map(answers))).every(Boolean))return;
         await delay(250);
       }
       throw new Error("Coditz did not answer");
@@ -83,7 +87,7 @@ export async function services(dir:string,api=5500,web=5000,notify=(message:stri
     if(closed)return outside;
     if(busy)return "Coditz is busy. Try again.";
     if(!valid(which)&&which!=="recover")return "Choose api, web or all.";
-    const wanted=which==="recover"?missing():which==="all"?parts:[which as Part];
+    const wanted=which==="recover"?missing():which==="all"||sharedWeb?processes:[which as Part];
     if(!wanted.length)return "OK Coditz is running.";
     busy=true;
     try{
@@ -96,7 +100,7 @@ export async function services(dir:string,api=5500,web=5000,notify=(message:stri
       return "Could not start coditz "+wanted.join(" and ")+". Check the ports and database.";
     }finally{busy=false;}
   }
-  await launch(parts);
+  await launch(processes);
   return {stop,restart};
 }
 
