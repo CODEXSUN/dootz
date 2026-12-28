@@ -190,7 +190,7 @@ export function checkReport(input: Input): Outcome {
     if (!refs.length || joined.some(code => code !== 0 && code !== 1) || tests === null)
       unchecked ??= "Git could not establish a main baseline for a task worktree.";
   }
-  const lockFile = (path: string) => /(?:^|\/)(?:[^/]*lock(?:\.[^/]*)?|package\.json|CHANGELOG\.md|npm-shrinkwrap\.json)$/i.test(path);
+  const versionOrLockFile = (path: string) => /(?:^|\/)(?:package\.json|CHANGELOG\.md|npm-shrinkwrap\.json|packages\.lock\.json|go\.sum|[^/]+\.lock(?:b|\.hcl)?|[^/]+-lock\.(?:json|ya?ml|toml))$/i.test(path);
   for (const root of roots) for (const hash of commits) {
     if (!hasCommit(root, hash)) continue;
     const merge = spawnSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, "merge-tree", "--write-tree", "--name-only", "-z", "main", hash], {
@@ -199,14 +199,14 @@ export function checkReport(input: Input): Outcome {
     });
     if (merge.status === 0) continue;
     if (merge.status !== 1) { unchecked ??= "Git could not check whether the reported commit joins main."; continue; }
-    const fields = merge.stdout.split("\0").filter(Boolean);
-    const paths = [...merge.stdout.matchAll(/CONFLICT[^\r\n]*?Merge conflict in ([^\r\n]+)/g)].map(match => match[1]!.trim());
-    if (!paths.length) paths.push(...fields.slice(1).filter(path => !/^(?:Auto-merging|CONFLICT|Merge made|[0-9a-f]{40}$)/.test(path)));
+    const fields = merge.stdout.split("\0");
+    const endOfFiles = fields.indexOf("", 1);
+    const paths = (endOfFiles < 0 ? fields.slice(1) : fields.slice(1, endOfFiles)).filter(Boolean);
     const conflicts = [...new Set(paths.length ? paths : ["conflict details unavailable"])];
-    const sentence = conflicts.every(lockFile)
+    const sentence = conflicts.every(versionOrLockFile)
       ? `IMerge warning: ${hash} conflicts only in ${conflicts.join(", ")}; report is allowed.`
       : `IMerge conflict in ${conflicts.join(", ")}. Resolve these conflicts, commit the result, and report the new commit.`;
-    if (conflicts.every(lockFile)) warnings.push(sentence); else failures.push(sentence);
+    if (conflicts.every(versionOrLockFile)) warnings.push(sentence); else failures.push(sentence);
   }
   if (!discovered.includes(null) && checkedRoots === roots.length) for (const hash of commits) {
     if (!contained.has(hash)) failures.push(`Commit ${hash} is not on a checked task branch: run git log -1 --oneline in the task worktree and correct Commit.`);

@@ -47,6 +47,27 @@ function repository(t: TestContext, nested = false) {
   return { temp, checkout, cwd, current, git, write, commit, behindMain };
 }
 
+function conflictingRepository(t: TestContext, paths: string[]) {
+  const f = repository(t);
+  for (const path of paths) f.write(path, "worker version\n");
+  const conflictCommit = f.commit();
+  f.git("switch", "main");
+  for (const path of paths) f.write(path, "main version\n");
+  f.commit();
+  f.git("switch", "worktree/report-test");
+  return { f, conflictCommit };
+}
+
+function resolveAgainstMain(f: ReturnType<typeof repository>, paths: string[]) {
+  try { f.git("merge", "main", "--no-edit"); }
+  catch {
+    for (const path of paths) f.write(path, "resolved version\n");
+    f.git("add", "--all");
+    f.git("commit", "-m", "Resolve fixture conflict");
+  }
+  return f.git("rev-parse", "HEAD");
+}
+
 test("good report checks are read-only, including the index and ignored local files", t => {
   const fixture = repository(t);
   fixture.write(".temp/trace.txt", "local evidence");
@@ -135,23 +156,48 @@ test("a nested app uses its own branch and a missing worktree passes with a visi
   assert.deepEqual(review, { failures: [], unchecked: null, commits: [] });
 });
 
-test("reported commits that conflict with main are blocked, while lock conflicts warn", t => {
-  const code = repository(t);
-  code.write("shared.ts", "worker version\n");
-  const codeCommit = code.commit();
-  code.git("switch", "main"); code.write("shared.ts", "main version\n"); code.commit(); code.git("switch", "worktree/report-test");
-  const blocked = checkReport({ cwd: code.cwd, text: report(codeCommit), task: { project: "fixture", instructions: "" } });
-  assert.match(blocked.failures.join("\n"), /IMerge conflict in shared\.ts/);
+test("merge-tree clean output has no finding", t => {
+  const f = repository(t);
+  const result = checkReport({ cwd: f.cwd, text: report(f.current), task: { project: "fixture", instructions: "" } });
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.warnings, undefined);
+});
 
-  const lock = repository(t);
-  lock.write("pnpm-lock.yaml", "worker lock\n");
-  const lockCommit = lock.commit();
-  lock.git("switch", "main"); lock.write("pnpm-lock.yaml", "main lock\n"); lock.commit(); lock.git("switch", "worktree/report-test");
-  try { lock.git("merge", "main", "--no-edit"); } catch { lock.write("pnpm-lock.yaml", "resolved worker lock\n"); lock.git("add", "pnpm-lock.yaml"); lock.git("commit", "-m", "Resolve lock conflict"); }
-  const resolved = lock.git("rev-parse", "HEAD");
-  const allowed = checkReport({ cwd: lock.cwd, text: report(`${lockCommit}, ${resolved}`), task: { project: "fixture", instructions: "" } });
-  assert.deepEqual(allowed.failures, []);
-  assert.match(allowed.warnings?.join("\n") ?? "", /IMerge warning: .*pnpm-lock\.yaml/);
+test("a real code-only merge-tree conflict is blocked with its file", t => {
+  const { f, conflictCommit } = conflictingRepository(t, ["src/app.ts"]);
+  const result = checkReport({ cwd: f.cwd, text: report(conflictCommit), task: { project: "fixture", instructions: "" } });
+  assert.match(result.failures.join("\n"), /IMerge conflict in src\/app\.ts/);
+});
+
+test("a real changelog-only conflict warns after main is joined", t => {
+  const path = "CHANGELOG.md", { f, conflictCommit } = conflictingRepository(t, [path]);
+  const resolved = resolveAgainstMain(f, [path]);
+  const result = checkReport({ cwd: f.cwd, text: report(`${conflictCommit}, ${resolved}`), task: { project: "fixture", instructions: "" } });
+  assert.deepEqual(result.failures, []);
+  assert.match(result.warnings?.join("\n") ?? "", /IMerge warning: .*CHANGELOG\.md/);
+});
+
+test("package.json and lockfile conflicts warn after main is joined", async t => {
+  for (const path of ["package.json", "pnpm-lock.yaml", "Cargo.lock"]) await t.test(path, sub => {
+    const { f, conflictCommit } = conflictingRepository(sub, [path]);
+    const resolved = resolveAgainstMain(f, [path]);
+    const result = checkReport({ cwd: f.cwd, text: report(`${conflictCommit}, ${resolved}`), task: { project: "fixture", instructions: "" } });
+    assert.deepEqual(result.failures, []);
+    assert.match(result.warnings?.join("\n") ?? "", new RegExp(path.replaceAll(".", "\\.")));
+  });
+});
+
+test("mixed changelog and code conflicts are blocked with both paths", t => {
+  const paths = ["CHANGELOG.md", "src/app.ts"], { f, conflictCommit } = conflictingRepository(t, paths);
+  const resolved = resolveAgainstMain(f, paths);
+  const result = checkReport({ cwd: f.cwd, text: report(`${conflictCommit}, ${resolved}`), task: { project: "fixture", instructions: "" } });
+  assert.match(result.failures.join("\n"), /IMerge conflict in .*CHANGELOG\.md.*src\/app\.ts|IMerge conflict in .*src\/app\.ts.*CHANGELOG\.md/);
+});
+
+test("a code file named lock.ts is not on the lockfile allowlist", t => {
+  const { f, conflictCommit } = conflictingRepository(t, ["lock.ts"]);
+  const result = checkReport({ cwd: f.cwd, text: report(conflictCommit), task: { project: "fixture", instructions: "" } });
+  assert.match(result.failures.join("\n"), /IMerge conflict in lock\.ts/);
 });
 
 test("CLI blocks a failed report and submits a marked exception, unchecked report, or no-code review", async t => {

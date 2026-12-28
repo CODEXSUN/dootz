@@ -2,13 +2,28 @@
 
 ## Version State
 
-Current version: 2.0.2
+Current version: 2.0.3
 
-Release tag: v-2.0.2
+Release tag: v-2.0.3
 
-Changelog label: v 2.0.2
+Changelog label: v 2.0.3
 
-Reference: #2.0.2
+Reference: #2.0.3
+
+## v-2.0.3
+
+### [v 2.0.3] 2026-12-28 8:36 am - IMerge-aware reports and shared task results
+
+#### Database Changes
+
+- Database update: No.
+
+#### App Codebase Changes
+
+- Bumped Dootz to 2.0.3 and Coditz to 2.0.6.
+- Dootz checks report commits with read-only `git merge-tree`; code conflicts stop reports, while package metadata and lock-only conflicts warn.
+- Coditz shares the current-round IMerge result on task, board and Live views, and blocks ready signals when the result does not join.
+- Added real Git checks for clean, code-only, changelog-only, mixed and disallowed lock-named code conflicts.
 
 ## v-2.0.2
 
