@@ -97,9 +97,9 @@ export async function lead(args: string[], as?: { token: string; name: string })
     const b = await board();
     for (const w of b.workers) {
       const t = w.thread as Json | null;
-      console.log(`${w.name.padEnd(8)} ${w.role.padEnd(10)} ${w.state.padEnd(8)} ${w.bound ? "bound " : "      "} ${String(w.last_seen_at ?? "").padEnd(19)} ${t ? `${t.number} ${t.title}` : ""}`);
+      console.log(`${w.name.padEnd(8)} ${w.role.padEnd(10)} ${w.state.padEnd(8)} ${w.bound ? "bound " : "      "} ${String(w.last_seen_at ?? "").padEnd(19)} ${t ? `${t.number} ${t.title}${(t.imerge as Json | undefined)?.line ? ` · ${(t.imerge as Json).line}` : ""}` : ""}`);
     }
-    if (b.open.length) console.log(`open: ${b.open.map((t) => `${t.number}->${t.worker ?? "any"}`).join(", ")}`);
+    if (b.open.length) console.log(`open: ${b.open.map((t) => `${t.number}->${t.worker ?? "any"}${(t.imerge as Json | undefined)?.line ? ` · ${(t.imerge as Json).line}` : ""}`).join(", ")}`);
     return;
   }
 
@@ -366,6 +366,7 @@ export async function lead(args: string[], as?: { token: string; name: string })
   if (cmd === "thread") {
     const t = await api<Json>("GET", `/threads/${rest[0]}`);
     console.log(`${t.number} [${t.status}] ${t.title} (worker ${t.worker ?? "-"}, prompt ${t.prompt ?? "-"})`);
+    if (typeof (t.imerge as Json | undefined)?.line === "string") console.log((t.imerge as Json).line);
     for (const m of (t.messages as Json[]) ?? []) console.log(`- ${m.author} (${m.kind}) ${m.created_at}: ${m.body}`);
     return;
   }

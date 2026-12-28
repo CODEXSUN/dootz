@@ -127,23 +127,25 @@ async function checkedReport(url: string, token: string, number: string, args: s
   } catch {
     outcome = { failures: [], unchecked: "The report checker could not run.", commits: [] };
   }
-  if (outcome.failures.length && !reason) {
+  const imergeConflicts = outcome.failures.filter(line => line.startsWith("IMerge conflict in "));
+  if (imergeConflicts.length || (outcome.failures.length && !reason)) {
     console.error(`Report not sent.\n${outcome.failures.map(line => `- ${line}`).join("\n")}`);
     if (outcome.failures.some(line => line.startsWith("Add a nonempty"))) console.error(`Use this format:\n${REPORT_FORMAT}`);
     process.exitCode = 1;
     return null;
   }
+  const imergeWarnings = outcome.warnings?.length ? `\n${outcome.warnings.join("\n")}` : "";
   if (reason) {
     const findings = outcome.failures.map(line => `- ${line}`).join("\n");
     console.log("Report exception recorded.");
-    return { body: `${text.trimEnd()}\n\nReport not checked by script to completion. Exception: ${reason}${findings ? `\n${findings}` : ""}${outcome.unchecked ? `\n${outcome.unchecked}` : ""}${noCode ? "\nReport declared review-only." : ""}`, commits: outcome.commits };
+    return { body: `${text.trimEnd()}\n\nReport not checked by script to completion. Exception: ${reason}${findings ? `\n${findings}` : ""}${outcome.unchecked ? `\n${outcome.unchecked}` : ""}${noCode ? "\nReport declared review-only." : ""}${imergeWarnings}`, commits: outcome.commits };
   }
   if (outcome.unchecked) {
     const notice = `Report not checked by script. ${outcome.unchecked}`;
     console.log(notice);
-    return { body: `${text.trimEnd()}\n\n${notice}${noCode ? "\nReport declared review-only." : ""}`, commits: outcome.commits };
+    return { body: `${text.trimEnd()}\n\n${notice}${noCode ? "\nReport declared review-only." : ""}${imergeWarnings}`, commits: outcome.commits };
   }
-  return { body: `${text.trimEnd()}\n\n${noCode ? "Report checked by script as review-only." : "Report checked by script."}`, commits: outcome.commits };
+  return { body: `${text.trimEnd()}\n\n${noCode ? "Report checked by script as review-only." : "Report checked by script."}${imergeWarnings}`, commits: outcome.commits };
 }
 
 function printThread(r: Json) {
@@ -153,6 +155,7 @@ function printThread(r: Json) {
   const handoverText = formatHandover(handover);
   if (handoverText) console.log(`${handoverText}\n`);
   console.log(`${t.number} [${t.status}] ${t.title}  (project ${t.project}, worker ${t.worker ?? "anyone"})`);
+  if (typeof (t.imerge as Json | undefined)?.line === "string") console.log((t.imerge as Json).line);
   if (t.prompt) console.log(`\n--- prompt ${t.prompt} ${t.prompt_title ?? ""} ---\n${t.prompt_body ?? ""}`);
   const msgs = (t.messages as Json[]) ?? [];
   if (msgs.length) {

@@ -12,7 +12,7 @@ type Input = {
   task?: { project: string; instructions: string };
 };
 export type ReviewCommits = { repo: string; commits: string[] };
-type Outcome = { failures: string[]; unchecked: string | null; commits: ReviewCommits[] };
+type Outcome = { failures: string[]; warnings?: string[]; unchecked: string | null; commits: ReviewCommits[] };
 const sections = ["Changes", "Commit", "Checks", "Open"];
 const noCommit = /^(?:none|n\/a|-)(?:\s|$)/i;
 const sha = /\b[\da-f]{7,64}\b/gi;
@@ -155,6 +155,7 @@ export function checkReport(input: Input): Outcome {
     ...(input.file ? [dirname(resolve(input.cwd, input.file))] : []), input.cwd, ...roots,
   ]) : 0;
   if (found < needed) failures.push(`Link ${needed} existing local screenshot${needed === 1 ? "" : "s"} in the report (found ${found}), then rerun the report command.`);
+  const warnings: string[] = [];
   if (input.noCode) return { failures, commits: [], unchecked: input.task ? null : "Task instructions were unavailable." };
   if (!roots.length) return { failures, commits: [], unchecked: "The task worktree could not be located. Run from it or pass --worktree." };
   let unchecked = discovered.includes(null) ? "One of the task worktrees could not be located."
@@ -189,8 +190,26 @@ export function checkReport(input: Input): Outcome {
     if (!refs.length || joined.some(code => code !== 0 && code !== 1) || tests === null)
       unchecked ??= "Git could not establish a main baseline for a task worktree.";
   }
+  const lockFile = (path: string) => /(?:^|\/)(?:[^/]*lock(?:\.[^/]*)?|package\.json|CHANGELOG\.md|npm-shrinkwrap\.json)$/i.test(path);
+  for (const root of roots) for (const hash of commits) {
+    if (!hasCommit(root, hash)) continue;
+    const merge = spawnSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, "merge-tree", "--write-tree", "--name-only", "-z", "main", hash], {
+      encoding: "utf8", windowsHide: true, timeout: 30_000,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },
+    });
+    if (merge.status === 0) continue;
+    if (merge.status !== 1) { unchecked ??= "Git could not check whether the reported commit joins main."; continue; }
+    const fields = merge.stdout.split("\0").filter(Boolean);
+    const paths = [...merge.stdout.matchAll(/CONFLICT[^\r\n]*?Merge conflict in ([^\r\n]+)/g)].map(match => match[1]!.trim());
+    if (!paths.length) paths.push(...fields.slice(1).filter(path => !/^(?:Auto-merging|CONFLICT|Merge made|[0-9a-f]{40}$)/.test(path)));
+    const conflicts = [...new Set(paths.length ? paths : ["conflict details unavailable"])];
+    const sentence = conflicts.every(lockFile)
+      ? `IMerge warning: ${hash} conflicts only in ${conflicts.join(", ")}; report is allowed.`
+      : `IMerge conflict in ${conflicts.join(", ")}. Resolve these conflicts, commit the result, and report the new commit.`;
+    if (conflicts.every(lockFile)) warnings.push(sentence); else failures.push(sentence);
+  }
   if (!discovered.includes(null) && checkedRoots === roots.length) for (const hash of commits) {
     if (!contained.has(hash)) failures.push(`Commit ${hash} is not on a checked task branch: run git log -1 --oneline in the task worktree and correct Commit.`);
   }
-  return { failures, unchecked, commits: finalCommits(roots, commits) };
+  return { failures, ...(warnings.length ? { warnings } : {}), unchecked, commits: finalCommits(roots, commits) };
 }

@@ -135,6 +135,25 @@ test("a nested app uses its own branch and a missing worktree passes with a visi
   assert.deepEqual(review, { failures: [], unchecked: null, commits: [] });
 });
 
+test("reported commits that conflict with main are blocked, while lock conflicts warn", t => {
+  const code = repository(t);
+  code.write("shared.ts", "worker version\n");
+  const codeCommit = code.commit();
+  code.git("switch", "main"); code.write("shared.ts", "main version\n"); code.commit(); code.git("switch", "worktree/report-test");
+  const blocked = checkReport({ cwd: code.cwd, text: report(codeCommit), task: { project: "fixture", instructions: "" } });
+  assert.match(blocked.failures.join("\n"), /IMerge conflict in shared\.ts/);
+
+  const lock = repository(t);
+  lock.write("pnpm-lock.yaml", "worker lock\n");
+  const lockCommit = lock.commit();
+  lock.git("switch", "main"); lock.write("pnpm-lock.yaml", "main lock\n"); lock.commit(); lock.git("switch", "worktree/report-test");
+  try { lock.git("merge", "main", "--no-edit"); } catch { lock.write("pnpm-lock.yaml", "resolved worker lock\n"); lock.git("add", "pnpm-lock.yaml"); lock.git("commit", "-m", "Resolve lock conflict"); }
+  const resolved = lock.git("rev-parse", "HEAD");
+  const allowed = checkReport({ cwd: lock.cwd, text: report(`${lockCommit}, ${resolved}`), task: { project: "fixture", instructions: "" } });
+  assert.deepEqual(allowed.failures, []);
+  assert.match(allowed.warnings?.join("\n") ?? "", /IMerge warning: .*pnpm-lock\.yaml/);
+});
+
 test("CLI blocks a failed report and submits a marked exception, unchecked report, or no-code review", async t => {
   const f = repository(t);
   const submissions: string[] = [], lists: unknown[] = [];
