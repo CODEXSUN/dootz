@@ -2,13 +2,25 @@
 
 ## Version State
 
-Current version: 2.0.3
+Current version: 2.0.4
 
-Release tag: v-2.0.3
+Release tag: v-2.0.4
 
-Changelog label: v 2.0.3
+Changelog label: v 2.0.4
 
-Reference: #2.0.3
+Reference: #2.0.4
+
+## v-2.0.4
+
+### [v 2.0.4] 2026-12-28 2:12 pm - Manage protected Coditz in Desktop
+
+#### Database Changes
+
+- Database update: No.
+
+#### App Codebase Changes
+
+- T527 lets Desktop supervise the protected Coditz web and CLI listeners through one child process and check both ports on startup and restart.
 
 ## v-2.0.3
 
