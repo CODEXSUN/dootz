@@ -2,13 +2,28 @@
 
 ## Version State
 
-Current version: 2.0.1
+Current version: 2.0.2
 
-Release tag: v-2.0.1
+Release tag: v-2.0.2
 
-Changelog label: v 2.0.1
+Changelog label: v 2.0.2
 
-Reference: #2.0.1
+Reference: #2.0.2
+
+## v-2.0.2
+
+### [v 2.0.2] 2026-12-28 6:11 am - Read project cards and table fields
+
+#### Database Changes
+
+- Database update: No.
+
+#### App Codebase Changes
+
+- Bumped Dootz to 2.0.2.
+- Aligned the desktop package, Tauri, Cargo package and own Cargo lock version to the same release.
+- Added read-only project card, table list, table field, module and API commands with Coditz project access checks.
+- New task starts tell workers to read the project card before asking project questions.
 
 ## v-2.0.1
 
