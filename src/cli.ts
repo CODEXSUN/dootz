@@ -20,6 +20,7 @@ import { stateCardCommand } from "./state-card.ts";
 import { todoCommand } from "./todos.ts";
 import { checkReport } from "./report-check.ts";
 import { newSundarAskNotice } from "./new-notice.ts";
+import { knowledgeCommand } from "./knowledge.ts";
 
 const HELP = `dootz - coditz messenger (Codex workers)
 
@@ -48,6 +49,7 @@ Worker (run inside your own Codex chat):
   dootz <worker> raw <speaker> <text>  (planners: record the owner's exact words)
   dootz <planner> idea list|show|new|edit|review|comment ...  write and manage ideas
   dootz <name> note-page list [--project p] | show <uuid|short>
+  dootz <name> knowledge K01       read a numbered knowledge entry and its sources
   dootz <name> project <code> | tables <code> | table <code> <name> | modules <code> | apis <code> <module>
   dootz <planner> note-page new --project p --title "..." --file f | edit <uuid|short> --file f [--title "..."]
                                    workers can list and show notes; planners can also create and edit
@@ -284,6 +286,7 @@ async function main(argv: string[]) {
   }
   if (action === "idea") { await ideaCommand(args, token, cfg, worker!); return; }
   if (action === "note-page") { await notePage(args, token, cfg); return; }
+  if (action === "knowledge") { await knowledgeCommand(args[0], (method, path) => call(cfg.url, token, method, path), console.log); return; }
   if (["project", "tables", "table", "modules", "apis"].includes(action ?? "")) {
     await projectCommand(action!, args, (method, path, body) => call(cfg.url, token, method, path, body), worker!, console.log);
     return;
