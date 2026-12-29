@@ -2,13 +2,26 @@
 
 ## Version State
 
-Current version: 2.0.5
+Current version: 2.0.6
 
-Release tag: v-2.0.5
+Release tag: v-2.0.6
 
-Changelog label: v 2.0.5
+Changelog label: v 2.0.6
 
-Reference: #2.0.5
+Reference: #2.0.6
+
+## v-2.0.6
+
+### [v 2.0.6] 2026-12-29 5:52 am - Read current Codex thread usage after rollout rotation
+
+#### Database Changes
+
+- Database update: No.
+
+#### App Codebase Changes
+
+- T570 reads the current thread counter from local Codex state_5.sqlite metadata in read-only mode. This is a version-specific local format. When no index exists, use the bounded usage event fallback.
+- Missing, older than five minutes, unchanged, reset or different-source readings stay unknown. Start a fresh task after upgrade. No historical backfill.
 
 ## v-2.0.5
 

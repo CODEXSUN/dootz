@@ -8,6 +8,33 @@ import {createServer} from "node:http";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {once} from "node:events";
+import {DatabaseSync} from "node:sqlite";
+
+test("current thread index supersedes old dated rollout and fails closed across source changes",t=>{
+ const home=mkdtempSync(join(tmpdir(),"usage-index-"));
+ const db=new DatabaseSync(join(home,"state_5.sqlite"));
+ t.after(()=>{db.close();rmSync(home,{recursive:true,force:true});});
+ const id="019affff-ffff-7000-9000-000000000000";
+ const env={CODEX_THREAD_ID:id,CODEX_HOME:home};
+ const dir=join(home,"sessions",...new Date(0x019affffffff).toISOString().slice(0,10).split("-"));
+ mkdirSync(dir,{recursive:true});
+ appendFileSync(join(dir,"rollout-"+id+".jsonl"),JSON.stringify({type:"event_msg",payload:{type:"token_count",info:{total_token_usage:{total_tokens:9}}}})+"\n");
+ db.exec("CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT, updated_at INTEGER, tokens_used INTEGER)");
+ const save=(tokens:number|null,age=0,file="rollout-"+id+"_update.jsonl")=>
+   db.prepare("INSERT OR REPLACE INTO threads VALUES(?,?,?,?)").run(id,join(home,file),Math.floor(Date.now()/1000)-age,tokens);
+ const task=meter(home,"server","demo","T1",env)!;
+ task.start();save(100);assert.equal(task.reading(),undefined);
+ save(100,3600);task.start();save(200);assert.equal(task.reading(),undefined);
+ task.start();save(220);assert.equal(task.reading()?.tokens,20);
+ const run=task.reading()?.run;
+ task.start(true);save(230);assert.equal(task.reading()?.run,run);
+ save(240,3600);assert.equal(task.reading(),undefined);
+ save(null);assert.equal(task.reading(),undefined);
+ save(10);assert.equal(task.reading(),undefined);
+ save(300,0,"rollout-"+id+"_other.jsonl");assert.equal(task.reading(),undefined);
+ save(310,0,"rollout-other.jsonl");assert.equal(task.reading(),undefined);
+ save(320);task.finish();assert.equal(task.reading(),undefined);
+});
 import {fileURLToPath} from "node:url";
 
 test("CLI sends usage only on a successful report attempt to a disposable API",async t=>{
