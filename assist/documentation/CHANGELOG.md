@@ -2,13 +2,25 @@
 
 ## Version State
 
-Current version: 2.0.6
+Current version: 2.0.7
 
-Release tag: v-2.0.6
+Release tag: v-2.0.7
 
-Changelog label: v 2.0.6
+Changelog label: v 2.0.7
 
-Reference: #2.0.6
+Reference: #2.0.7
+
+## v-2.0.7
+
+### [v 2.0.7] 2026-12-29 6:16 am - Show recent faults and numbered proof points on next
+
+#### Database Changes
+
+- Database update: No.
+
+#### App Codebase Changes
+
+- T583 shows up to three project warnings and the task proof checklist from Coditz.
 
 ## v-2.0.6
 

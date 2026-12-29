@@ -2,6 +2,7 @@
 // dootz - messenger between coditz and AI workers.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import {formatGuide,type Guide} from "./guide.ts";
 import { meter } from "./usage.ts";
 import { call, type Json } from "./coditz.ts";
 import { findChatByCode } from "./codex.ts";
@@ -161,6 +162,8 @@ function printThread(r: Json) {
   if (typeof (t.imerge as Json | undefined)?.line === "string") console.log((t.imerge as Json).line);
   console.log(`First: dootz ${t.worker ?? "<name>"} project ${t.project}`);
   if (t.prompt) console.log(`\n--- prompt ${t.prompt} ${t.prompt_title ?? ""} ---\n${t.prompt_body ?? ""}`);
+  const guide=formatGuide(t.guide as Guide|undefined);
+  if(guide)console.log(guide);
   const msgs = (t.messages as Json[]) ?? [];
   if (msgs.length) {
     console.log("\n--- recent messages ---");
