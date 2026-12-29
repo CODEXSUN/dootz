@@ -2,13 +2,27 @@
 
 ## Version State
 
-Current version: 2.0.8
+Current version: 2.0.9
 
-Release tag: v-2.0.8
+Release tag: v-2.0.9
 
-Changelog label: v 2.0.8
+Changelog label: v 2.0.9
 
-Reference: #2.0.8
+Reference: #2.0.9
+
+## v-2.0.9
+
+### [v 2.0.9] 2026-12-29 1:08 pm - Add numbered Knowledge commands
+
+#### Database Changes
+
+- Database update: No.
+
+#### App Codebase Changes
+
+- Bumped all repository packages to 2.0.9.
+- Add the Knowledge reference command using permanent K numbers and existing caller permissions (T599).
+- Preserve the accepted final-commit report checker from 2.0.8. No relay or window restart is required.
 
 ## v-2.0.8
 
