@@ -2,13 +2,25 @@
 
 ## Version State
 
-Current version: 2.0.4
+Current version: 2.0.5
 
-Release tag: v-2.0.4
+Release tag: v-2.0.5
 
-Changelog label: v 2.0.4
+Changelog label: v 2.0.5
 
-Reference: #2.0.4
+Reference: #2.0.5
+
+## v-2.0.5
+
+### [v 2.0.5] 2026-12-29 5:26 am - Report automatic task token counts to Coditz
+
+#### Database Changes
+
+- Database update: No.
+
+#### App Codebase Changes
+
+- Measure Codex usage from claim or acknowledgement to report. Send only a run digest and positive token delta. Missing counters stay unknown (#114).
 
 ## v-2.0.4
 

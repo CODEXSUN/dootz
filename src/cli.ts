@@ -2,6 +2,7 @@
 // dootz - messenger between coditz and AI workers.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { meter } from "./usage.ts";
 import { call, type Json } from "./coditz.ts";
 import { findChatByCode } from "./codex.ts";
 import { getRelayKey, getWorkerKey, listWorkerKeys, loadConfig, saveConfig, saveRelayKey, saveWorkerKey, setPaused, isPaused, validateKeyName, moveLegacyKeys, HOME } from "./config.ts";
@@ -303,8 +304,10 @@ async function main(argv: string[]) {
   const thread = args[0];
   if (!thread || !/^T?\d+$/i.test(thread)) throw new Error(`usage: dootz ${worker} ${action ?? "<action>"} <T#> ...`);
   const n = thread.toUpperCase().startsWith("T") ? thread.toUpperCase() : `T${thread}`;
+  const usage = meter(HOME,cfg.url,worker,n);
   if (action === "claim") {
     const r = await call<Json>(cfg.url, token, "POST", `/threads/${n}/claim`);
+    usage?.start();
     console.log(`${n} ${r.status}. Next: dootz ${worker} ack ${n} "starting"`);
     return;
   }
@@ -312,7 +315,9 @@ async function main(argv: string[]) {
   if (!kind) throw new Error(`Unknown action '${action}'. See: dootz help`);
   const sent = kind === "report" ? await checkedReport(cfg.url, token, n, args.slice(1)) : { body: textArg(args.slice(1)) };
   if (!sent) return;
-  const r = await call<Json>(cfg.url, token, "POST", `/threads/${n}/messages`, { kind, ...sent });
+  const r = await call<Json>(cfg.url, token, "POST", `/threads/${n}/messages`, { kind, ...sent, usage:kind==="report"?usage?.reading():undefined });
+  if(kind==="ack") usage?.start(true);
+  if(kind==="report") usage?.finish();
   console.log(`${n} ${kind} sent; thread is ${r.status}`);
 }
 
