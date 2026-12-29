@@ -2,13 +2,28 @@
 
 ## Version State
 
-Current version: 2.0.7
+Current version: 2.0.8
 
-Release tag: v-2.0.7
+Release tag: v-2.0.8
 
-Changelog label: v 2.0.7
+Changelog label: v 2.0.8
 
-Reference: #2.0.7
+Reference: #2.0.8
+
+## v-2.0.8
+
+### [v 2.0.8] 2026-12-29 11:41 am - Check final reported commits after conflict resolution
+
+#### Database Changes
+
+- Database update: No.
+
+#### App Codebase Changes
+
+- Bumped all repository packages to 2.0.8.
+- Check the final reported commit in each history, so an older resolved conflict cannot block a clean report (T618).
+- Keep real code conflicts blocked and metadata-only conflicts visible as warnings.
+- Cover resolved tools/test.ts history and preserve the existing report, branch and test-registration checks.
 
 ## v-2.0.7
 

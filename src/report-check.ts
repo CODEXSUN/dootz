@@ -126,12 +126,16 @@ function repoName(root: string) {
 }
 
 /** Only the final commits: a named commit that another named commit already contains is left out. */
+function finalHashes(root: string, commits: string[]): string[] {
+  const full = [...new Set(commits.map(hash => git(root, "rev-parse", "--verify", "--quiet", `${hash}^{commit}`))
+    .filter(found => found.status === 0).map(found => found.stdout.trim()))];
+  return full.filter(hash => !full.some(other => other !== hash && git(root, "merge-base", "--is-ancestor", hash, other).status === 0));
+}
+
 function finalCommits(roots: string[], commits: string[]): ReviewCommits[] {
   const parts: ReviewCommits[] = [];
   for (const root of roots) {
-    const full = [...new Set(commits.map(hash => git(root, "rev-parse", "--verify", "--quiet", `${hash}^{commit}`))
-      .filter(found => found.status === 0).map(found => found.stdout.trim()))];
-    const last = full.filter(hash => !full.some(other => other !== hash && git(root, "merge-base", "--is-ancestor", hash, other).status === 0));
+    const last = finalHashes(root, commits);
     const repo = last.length ? repoName(root) : null;
     if (repo && !parts.some(part => part.repo === repo)) parts.push({ repo, commits: last });
   }
@@ -191,8 +195,7 @@ export function checkReport(input: Input): Outcome {
       unchecked ??= "Git could not establish a main baseline for a task worktree.";
   }
   const versionOrLockFile = (path: string) => /(?:^|\/)(?:package\.json|CHANGELOG\.md|npm-shrinkwrap\.json|packages\.lock\.json|go\.sum|[^/]+\.lock(?:b|\.hcl)?|[^/]+-lock\.(?:json|ya?ml|toml))$/i.test(path);
-  for (const root of roots) for (const hash of commits) {
-    if (!hasCommit(root, hash)) continue;
+  for (const root of roots) for (const hash of finalHashes(root, commits)) {
     const merge = spawnSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, "merge-tree", "--write-tree", "--name-only", "-z", "main", hash], {
       encoding: "utf8", windowsHide: true, timeout: 30_000,
       env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },

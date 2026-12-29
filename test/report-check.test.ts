@@ -169,29 +169,47 @@ test("a real code-only merge-tree conflict is blocked with its file", t => {
   assert.match(result.failures.join("\n"), /IMerge conflict in src\/app\.ts/);
 });
 
-test("a real changelog-only conflict warns after main is joined", t => {
+test("a resolved changelog conflict does not reject its reported descendant", t => {
   const path = "CHANGELOG.md", { f, conflictCommit } = conflictingRepository(t, [path]);
   const resolved = resolveAgainstMain(f, [path]);
   const result = checkReport({ cwd: f.cwd, text: report(`${conflictCommit}, ${resolved}`), task: { project: "fixture", instructions: "" } });
   assert.deepEqual(result.failures, []);
-  assert.match(result.warnings?.join("\n") ?? "", /IMerge warning: .*CHANGELOG\.md/);
+  assert.equal(result.warnings, undefined);
 });
 
-test("package.json and lockfile conflicts warn after main is joined", async t => {
+test("resolved package.json and lockfile ancestors do not leave stale warnings", async t => {
   for (const path of ["package.json", "pnpm-lock.yaml", "Cargo.lock"]) await t.test(path, sub => {
     const { f, conflictCommit } = conflictingRepository(sub, [path]);
     const resolved = resolveAgainstMain(f, [path]);
     const result = checkReport({ cwd: f.cwd, text: report(`${conflictCommit}, ${resolved}`), task: { project: "fixture", instructions: "" } });
     assert.deepEqual(result.failures, []);
-    assert.match(result.warnings?.join("\n") ?? "", new RegExp(path.replaceAll(".", "\\.")));
+    assert.equal(result.warnings, undefined);
   });
 });
 
-test("mixed changelog and code conflicts are blocked with both paths", t => {
+test("unresolved mixed changelog and code conflicts are blocked with both paths", t => {
   const paths = ["CHANGELOG.md", "src/app.ts"], { f, conflictCommit } = conflictingRepository(t, paths);
-  const resolved = resolveAgainstMain(f, paths);
-  const result = checkReport({ cwd: f.cwd, text: report(`${conflictCommit}, ${resolved}`), task: { project: "fixture", instructions: "" } });
+  const result = checkReport({ cwd: f.cwd, text: report(conflictCommit), task: { project: "fixture", instructions: "" } });
   assert.match(result.failures.join("\n"), /IMerge conflict in .*CHANGELOG\.md.*src\/app\.ts|IMerge conflict in .*src\/app\.ts.*CHANGELOG\.md/);
+});
+
+test("reported final resolution of tools/test.ts supersedes the historical conflicting SHA", t => {
+  const paths = ["tools/test.ts"], { f, conflictCommit } = conflictingRepository(t, paths);
+  const resolved = resolveAgainstMain(f, paths);
+  const args = { cwd: f.cwd, task: { project: "fixture", instructions: "" } };
+  const result = checkReport({ ...args, text: report(`${conflictCommit}, ${resolved}`) });
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.unchecked, null);
+  assert.equal(result.warnings, undefined);
+  const oldOnly = checkReport({ ...args, text: report(conflictCommit) });
+  assert.match(oldOnly.failures.join("\n"), /IMerge conflict in tools\/test\.ts/);
+});
+
+test("an unresolved metadata-only commit still warns instead of blocking reporting", t => {
+  const { f, conflictCommit } = conflictingRepository(t, ["CHANGELOG.md"]);
+  const result = checkReport({ cwd: f.cwd, text: report(conflictCommit), task: { project: "fixture", instructions: "" } });
+  assert.match(result.warnings?.join("\n") ?? "", /IMerge warning: .*CHANGELOG\.md/);
+  assert.equal(result.failures.some(line => line.startsWith("IMerge conflict in ")), false);
 });
 
 test("a code file named lock.ts is not on the lockfile allowlist", t => {
