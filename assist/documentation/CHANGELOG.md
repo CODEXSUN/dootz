@@ -24,6 +24,7 @@ Reference: #2.0.11
 - The desktop window uses the fixed Windows Coditz task when it and D:/cx-app/coditz/current.txt exist, waits for health, and leaves the task running when the window closes.
 - Coditz restart commands end and restart that task after both ports are free. The existing child-process mode remains the fallback.
 - Recheck task mode after restart so health monitoring follows a classic-to-task transition.
+- Keep the source Coditz path in desktop settings and name the live D: Coditz path separately for task detection.
 
 ## v-2.0.10
 
