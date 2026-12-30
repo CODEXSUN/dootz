@@ -5,12 +5,12 @@ Commit: ab59d9a — T710: Use the Windows coditz task
 
 
 Checks:
-Point 1: PASS — “task mode is ready immediately when the task already serves health on occupied ports”; test/desktop-services-task.test.ts.
-Point 2: PASS — “task mode waits then starts a slow task once and never needs owned children”; test/desktop-services-task.test.ts.
-Point 3: PASS — “task mode restart api, web, all and recover ends and starts only the fixed task”; test/desktop-services-task.test.ts. Commands use fixed task name and fixed schtasks arguments in src/desktop-services.ts.
-Point 4: PASS — “closing the window leaves task mode alive and the monitor reports a stopped task”; test/desktop-services-task.test.ts. Reopening sees the already healthy task in the Point 1 test.
-Point 5: PASS — restart test confirms mode is checked before every restart; same test. Stop monitor reports “stopped” within its configured polling interval; Point 4 test.
-Point 6: PASS — task-mode tests use a fake task runner and allocated ephemeral ports; task missing/current.txt missing fallback tests pass; test/desktop-services-task.test.ts. No real task or ports 5000/5500 were touched.
+Point 1: test “task mode is ready immediately when the task already serves health on occupied ports” passed, file test/desktop-services-task.test.ts.
+Point 2: test “task mode waits then starts a slow task once and never needs owned children” passed, file test/desktop-services-task.test.ts.
+Point 3: test “task mode restart api, web, all and recover ends and starts only the fixed task” passed, file test/desktop-services-task.test.ts; fixed task name and schtasks arguments are in src/desktop-services.ts.
+Point 4: test “closing the window leaves task mode alive and the monitor reports a stopped task” passed, file test/desktop-services-task.test.ts; reopening sees the already healthy task in the Point 1 test.
+Point 5: test “task mode restart api, web, all and recover ends and starts only the fixed task” passed and checked mode before each restart; file test/desktop-services-task.test.ts. The Point 4 test checks stopped notification.
+Point 6: test task-mode tests passed with a fake task runner and allocated ephemeral ports; task missing and current.txt missing fallback tests passed; file test/desktop-services-task.test.ts. No real task or ports 5000/5500 were touched.
 pnpm test: 149 passed, 3 skipped, 0 failed. pnpm typecheck: passed.
 
 
