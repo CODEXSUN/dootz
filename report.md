@@ -1,7 +1,7 @@
 Changes: Added guarded Windows task mode for cxship-coditz-5000 with task health wait, one task start after timeout, fixed task restart commands, port-free wait, stop monitoring, and window-close safety. Classic child mode remains when the task or D:/cx-app/coditz/current.txt is missing. Version and changelog updated to 2.0.11.
 
 
-Commit: T710: Use the Windows coditz task
+Commit: ab59d9a — T710: Use the Windows coditz task
 
 
 Checks:
