@@ -2,13 +2,25 @@
 
 ## Version State
 
-Current version: 2.0.9
+Current version: 2.0.10
 
-Release tag: v-2.0.9
+Release tag: v-2.0.10
 
-Changelog label: v 2.0.9
+Changelog label: v 2.0.10
 
-Reference: #2.0.9
+Reference: #2.0.10
+
+## v-2.0.10
+
+### [v 2.0.10] 2026-12-30 10:46 am - Start coditz after a Windows restart
+
+#### Database Changes
+
+- Database update: No.
+
+#### App Codebase Changes
+
+- The window reads CODITZ_PUBLIC_ORIGIN from the coditz .env when Windows does not have it. Before, it started a second web server on port 5000 and stopped both.
 
 ## v-2.0.9
 

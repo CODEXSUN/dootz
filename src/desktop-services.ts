@@ -5,11 +5,18 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { HOME } from "./config.ts";
 
 const scope=createHash("sha256").update(resolve(HOME).toLowerCase()).digest("hex").slice(0,24);
 const pipe=process.platform==="win32" ? "\\\\.\\pipe\\dootz-coditz-"+scope : join(tmpdir(),"dootz-coditz-"+scope+".sock");
 const outside="This window did not start coditz. Nothing changed.";
+// After a Windows restart the origin is only in the coditz .env. Then the API serves the web page too.
+function publicOrigin(dir:string){
+  if(process.env.CODITZ_PUBLIC_ORIGIN!==undefined)return Boolean(process.env.CODITZ_PUBLIC_ORIGIN);
+  try{return Boolean(parseEnv(readFileSync(join(dir,".env"),"utf8")).CODITZ_PUBLIC_ORIGIN);}catch{return false;}
+}
 const parts=["api","web"] as const;
 type Part=typeof parts[number];
 const valid=(s:string)=>s==="api"||s==="web"||s==="all";
@@ -23,7 +30,7 @@ async function free(port:number) {
 
 export async function services(dir:string,api=5500,web=5000,notify=(message:string)=>{void message;}) {
   const ports={api,web};
-  const sharedWeb=Boolean(process.env.CODITZ_PUBLIC_ORIGIN);
+  const sharedWeb=publicOrigin(dir);
   const processes:readonly Part[]=sharedWeb?["api"]:parts;
   const children=new Map<Part,ChildProcess>();
   let closed=false,busy=false;
