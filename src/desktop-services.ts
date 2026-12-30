@@ -22,14 +22,22 @@ const parts=["api","web"] as const;
 type Part=typeof parts[number];
 const valid=(s:string)=>s==="api"||s==="web"||s==="all";
 const taskName="cxship-coditz-5000";
-const taskCurrent="D:/cx-app/coditz/current.txt";
 export type TaskRunner={enabled:()=>Promise<boolean>;start:()=>Promise<void>;stop:()=>Promise<void>};
 
-function windowsTask():TaskRunner {
+export function coditzLivePath(dir:string) {
+  try {
+    const settings=JSON.parse(readFileSync(join(dir,"desktop/settings.json"),"utf8")) as {coditz?:unknown;coditz_live?:unknown};
+    if(typeof settings.coditz_live==="string"&&settings.coditz_live.trim())return settings.coditz_live;
+    if(typeof settings.coditz==="string"&&settings.coditz.trim())return settings.coditz;
+  } catch {}
+  return "C:/workspace/devkits/coditz";
+}
+
+function windowsTask(dir:string):TaskRunner {
   const command=(action:"/Query"|"/Run"|"/End")=>execFileSync("schtasks.exe",[action,"/TN",taskName],{stdio:"ignore",windowsHide:true});
   return {
     enabled:async()=>{
-      if(process.platform!=="win32"||!existsSync(taskCurrent))return false;
+      if(process.platform!=="win32"||!existsSync(join(coditzLivePath(dir),"current.txt")))return false;
       try{command("/Query");return true;}catch{return false;}
     },
     start:async()=>{command("/Run");},
@@ -74,7 +82,7 @@ async function free(port:number) {
 export async function services(dir:string,api=5500,web=5000,notify=(message:string)=>{void message;},options:{task?:TaskRunner;initialWaitMs?:number;startWaitMs?:number;taskPollMs?:number;portWaitMs?:number}={}) {
   const ports={api,web};
   const sharedWeb=publicOrigin(dir);
-  const task=options.task??windowsTask();
+  const task=options.task??windowsTask(dir);
   let taskMode=await task.enabled();
   const initialWaitMs=options.initialWaitMs??60000;
   const startWaitMs=options.startWaitMs??60000;

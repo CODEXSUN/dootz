@@ -1,4 +1,4 @@
-import { services, type TaskRunner } from "../src/desktop-services.ts";
+import { coditzLivePath, services, type TaskRunner } from "../src/desktop-services.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
@@ -51,6 +51,16 @@ function fakeTask(wait=0) {
 
 let testApi=0,testWeb=0;
 async function setupPorts(){testApi=await port();testWeb=await port();}
+
+test("live Coditz path uses the named setting and defaults to the source path",t=>{
+  const home=mkdtempSync(join(tmpdir(),"dootz-settings-test-"));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  mkdirSync(join(home,"desktop"));
+  writeFileSync(join(home,"desktop/settings.json"),JSON.stringify({dootz:"C:/workspace/devkits/dootz",coditz:"C:/workspace/devkits/coditz",coditz_live:"D:/cx-app/coditz"}));
+  assert.equal(coditzLivePath(home),"D:/cx-app/coditz");
+  writeFileSync(join(home,"desktop/settings.json"),JSON.stringify({dootz:"C:/workspace/devkits/dootz",coditz:"C:/workspace/devkits/coditz"}));
+  assert.equal(coditzLivePath(home),"C:/workspace/devkits/coditz");
+});
 
 test("task mode waits then starts a slow task once and never needs owned children",async t=>{
   await setupPorts();
