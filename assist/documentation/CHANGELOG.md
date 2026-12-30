@@ -25,6 +25,7 @@ Reference: #2.0.11
 - Coditz restart commands end and restart that task after both ports are free. The existing child-process mode remains the fallback.
 - Recheck task mode after restart so health monitoring follows a classic-to-task transition.
 - Keep the source Coditz path in desktop settings and name the live D: Coditz path separately for task detection.
+- Resolve the live-path setting from the installed Dootz module, independently of the Coditz source directory passed by the desktop window.
 
 ## v-2.0.10
 

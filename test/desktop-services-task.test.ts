@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -60,6 +60,11 @@ test("live Coditz path uses the named setting and defaults to the source path",t
   assert.equal(coditzLivePath(home),"D:/cx-app/coditz");
   writeFileSync(join(home,"desktop/settings.json"),JSON.stringify({dootz:"C:/workspace/devkits/dootz",coditz:"C:/workspace/devkits/coditz"}));
   assert.equal(coditzLivePath(home),"C:/workspace/devkits/coditz");
+});
+
+test("production live path reads the Dootz module settings, not the Coditz source directory",()=>{
+  const settings=JSON.parse(readFileSync(new URL("../desktop/settings.json",import.meta.url),"utf8"));
+  assert.equal(coditzLivePath(),settings.coditz_live || settings.coditz || "C:/workspace/devkits/coditz");
 });
 
 test("task mode waits then starts a slow task once and never needs owned children",async t=>{
