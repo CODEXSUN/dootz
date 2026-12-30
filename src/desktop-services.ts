@@ -75,7 +75,7 @@ export async function services(dir:string,api=5500,web=5000,notify=(message:stri
   const ports={api,web};
   const sharedWeb=publicOrigin(dir);
   const task=options.task??windowsTask();
-  const taskMode=await task.enabled();
+  let taskMode=await task.enabled();
   const initialWaitMs=options.initialWaitMs??60000;
   const startWaitMs=options.startWaitMs??60000;
   const taskPollMs=options.taskPollMs??2000;
@@ -164,6 +164,7 @@ export async function services(dir:string,api=5500,web=5000,notify=(message:stri
     let target=which;
     try{
       const taskModeNow=await task.enabled();
+      taskMode=taskModeNow;
       taskMonitorGeneration++;
       clearTimeout(taskMonitor);
       if(taskModeNow){

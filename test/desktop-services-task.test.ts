@@ -106,6 +106,33 @@ test("closing the window leaves task mode alive and the monitor reports a stoppe
   t.after(async()=>{await tracked.stop();await monitoring.close();});
 });
 
+test("a classic-to-task restart switches monitoring to task health",async t=>{
+  await setupPorts();
+  const home=mkdtempSync(join(tmpdir(),"dootz-transition-test-"));
+  mkdirSync(join(home,"api/src"),{recursive:true});
+  mkdirSync(join(home,"node_modules/tsx"),{recursive:true});
+  writeFileSync(join(home,"node_modules/tsx/index.js"),"");
+  writeFileSync(join(home,"package.json"),'{"type":"commonjs"}');
+  writeFileSync(join(home,"api/src/server.ts"),`for(const port of [${testApi},${testWeb}])require('node:http').createServer((_,res)=>res.end(JSON.stringify({ok:true}))).listen(port,'127.0.0.1')`);
+  const previous=process.env.CODITZ_PUBLIC_ORIGIN;
+  process.env.CODITZ_PUBLIC_ORIGIN="https://coditz.example";
+  let checks=0,taskServer:Server|undefined;
+  const notices:string[]=[];
+  const task:TaskRunner={
+    enabled:async()=>++checks>1,
+    start:async()=>{taskServer=await apiServer(testApi);},
+    stop:async()=>{await closeServer(taskServer);taskServer=undefined;},
+  };
+  const started=await services(home,testApi,testWeb,message=>notices.push(message),{task,startWaitMs:500,taskPollMs:20,portWaitMs:500});
+  t.after(async()=>{await started.stop();await task.stop();rmSync(home,{recursive:true,force:true});if(previous===undefined)delete process.env.CODITZ_PUBLIC_ORIGIN;else process.env.CODITZ_PUBLIC_ORIGIN=previous;});
+  assert.equal((await fetch(`http://127.0.0.1:${testApi}/health`)).ok,true);
+  assert.match(await started.restart("all"),/^OK Restarted coditz all\. Ready\.$/);
+  assert.equal(checks,2);
+  await task.stop();
+  for(let i=0;i<20&&!notices.includes("stopped");i++)await delay(10);
+  assert.ok(notices.includes("stopped"),"task stop is reported after switching from classic mode");
+});
+
 for(const missing of ["task missing","current.txt missing"])test(`classic child mode is used when ${missing}`,async t=>{
   await setupPorts();
   const home=mkdtempSync(join(tmpdir(),"dootz-task-test-"));
