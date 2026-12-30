@@ -1,6 +1,6 @@
 {
   "name": "dootz",
-  "version": "2.0.10",
+  "version": "2.0.11",
   "private": true,
   "type": "module",
   "description": "Messenger between coditz and AI workers (Codex now). Binds chats, relays messages, gives workers a CLI.",

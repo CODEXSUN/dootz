@@ -30,7 +30,7 @@ Owner / relay:
   dootz keys move                   move legacy keys to per-name key files
   dootz relay [--once] [--dry]      wake idle workers, one line per chat
   dootz snapshot --json
-  dootz coditz restart [api|web|all]   restart only services started by the window
+  dootz coditz restart [api|web|all]   restart Coditz services or the Windows task
   dootz pause | resume | status
 
 Worker (run inside your own Codex chat):

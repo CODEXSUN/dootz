@@ -5,7 +5,8 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { parseEnv } from "node:util";
 import { HOME } from "./config.ts";
 
@@ -20,6 +21,48 @@ function publicOrigin(dir:string){
 const parts=["api","web"] as const;
 type Part=typeof parts[number];
 const valid=(s:string)=>s==="api"||s==="web"||s==="all";
+const taskName="cxship-coditz-5000";
+const taskCurrent="D:/cx-app/coditz/current.txt";
+export type TaskRunner={enabled:()=>Promise<boolean>;start:()=>Promise<void>;stop:()=>Promise<void>};
+
+function windowsTask():TaskRunner {
+  const command=(action:"/Query"|"/Run"|"/End")=>execFileSync("schtasks.exe",[action,"/TN",taskName],{stdio:"ignore",windowsHide:true});
+  return {
+    enabled:async()=>{
+      if(process.platform!=="win32"||!existsSync(taskCurrent))return false;
+      try{command("/Query");return true;}catch{return false;}
+    },
+    start:async()=>{command("/Run");},
+    stop:async()=>{try{command("/End");}catch{/* A stopped task has nothing to end. */}},
+  };
+}
+
+async function healthy(api:number) {
+  try {
+    const response=await fetch(`http://127.0.0.1:${api}/health`,{redirect:"error",signal:AbortSignal.timeout(650)});
+    return response.ok&&(await response.json() as {ok?:boolean}).ok===true;
+  } catch { return false; }
+}
+
+async function waitHealthy(api:number,timeout:number,poll:number) {
+  const deadline=Date.now()+timeout;
+  while(Date.now()<=deadline) {
+    if(await healthy(api))return true;
+    await delay(Math.min(poll,Math.max(1,deadline-Date.now())));
+  }
+  return false;
+}
+
+async function waitPortsFree(ports:readonly number[],timeout:number,poll:number) {
+  const deadline=Date.now()+timeout;
+  while(Date.now()<=deadline) {
+    let freeNow=true;
+    for(const port of ports)try{await free(port);}catch{freeNow=false;break;}
+    if(freeNow)return true;
+    await delay(Math.min(poll,Math.max(1,deadline-Date.now())));
+  }
+  return false;
+}
 
 async function free(port:number) {
   const server=createServer();
@@ -28,12 +71,18 @@ async function free(port:number) {
   await new Promise<void>(resolve=>server.close(()=>resolve()));
 }
 
-export async function services(dir:string,api=5500,web=5000,notify=(message:string)=>{void message;}) {
+export async function services(dir:string,api=5500,web=5000,notify=(message:string)=>{void message;},options:{task?:TaskRunner;initialWaitMs?:number;startWaitMs?:number;taskPollMs?:number;portWaitMs?:number}={}) {
   const ports={api,web};
   const sharedWeb=publicOrigin(dir);
+  const task=options.task??windowsTask();
+  const taskMode=await task.enabled();
+  const initialWaitMs=options.initialWaitMs??60000;
+  const startWaitMs=options.startWaitMs??60000;
+  const taskPollMs=options.taskPollMs??2000;
+  const portWaitMs=options.portWaitMs??30000;
   const processes:readonly Part[]=sharedWeb?["api"]:parts;
   const children=new Map<Part,ChildProcess>();
-  let closed=false,busy=false;
+  let closed=false,busy=false,taskMonitor=0,taskMonitorGeneration=0,taskStopped=false;
   const missing=()=>processes.filter(p=>!children.has(p));
   async function stopOne(part:Part){
     const child=children.get(part);
@@ -47,7 +96,24 @@ export async function services(dir:string,api=5500,web=5000,notify=(message:stri
   }
   async function stop(){
     closed=true;
+    taskMonitorGeneration++;
+    clearTimeout(taskMonitor);
     await Promise.all(processes.map(stopOne));
+  }
+  function monitorTask(){
+    clearTimeout(taskMonitor);
+    if(closed||!taskMode)return;
+    const generation=++taskMonitorGeneration;
+    taskMonitor=setTimeout(async()=>{
+      if(closed||!taskMode||generation!==taskMonitorGeneration)return;
+      const isHealthy=await healthy(api);
+      if(closed||generation!==taskMonitorGeneration)return;
+      if(!isHealthy){
+        if(!taskStopped){taskStopped=true;notify("stopped");}
+        return;
+      }
+      monitorTask();
+    },taskPollMs) as unknown as number;
   }
   function start(part:Part){
     if(closed) throw new Error("Window closed");
@@ -94,20 +160,43 @@ export async function services(dir:string,api=5500,web=5000,notify=(message:stri
     if(closed)return outside;
     if(busy)return "Coditz is busy. Try again.";
     if(!valid(which)&&which!=="recover")return "Choose api, web or all.";
-    const wanted=which==="recover"?missing():which==="all"||sharedWeb?processes:[which as Part];
-    if(!wanted.length)return "OK Coditz is running.";
     busy=true;
+    let target=which;
     try{
+      const taskModeNow=await task.enabled();
+      taskMonitorGeneration++;
+      clearTimeout(taskMonitor);
+      if(taskModeNow){
+        target="all";
+        await Promise.all(processes.map(stopOne));
+        await task.stop();
+        if(!await waitPortsFree([api,web],portWaitMs,100))throw new Error("Coditz ports did not free");
+        await task.start();
+        if(!await waitHealthy(api,startWaitMs,250))throw new Error("Coditz did not answer");
+        taskStopped=false;
+        monitorTask();
+        notify("ready");
+        return "OK Restarted coditz all. Ready.";
+      }
+      const wanted=which==="recover"?missing():which==="all"||sharedWeb?processes:[which as Part];
+      if(!wanted.length)return "OK Coditz is running.";
+      target=wanted.join(" and ");
       await Promise.all(wanted.map(stopOne));
       await launch(wanted);
       if(!missing().length)notify("ready");
       return "OK Restarted coditz "+wanted.join(" and ")+". Ready.";
     }catch{
       if(!closed)notify("stopped");
-      return "Could not start coditz "+wanted.join(" and ")+". Check the ports and database.";
+      return "Could not start coditz "+target+". Check the ports and database.";
     }finally{busy=false;}
   }
-  await launch(processes);
+  if(taskMode){
+    if(!await waitHealthy(api,initialWaitMs,250)){
+      await task.start();
+      if(!await waitHealthy(api,startWaitMs,250))throw new Error("Coditz task did not answer");
+    }
+    monitorTask();
+  }else await launch(processes);
   return {stop,restart};
 }
 
@@ -150,7 +239,7 @@ export async function requestRestart(part:string,internal=false) {
   const answer=await new Promise<string>(resolve=>{
     const socket=createConnection(pipe);
     let result="",connected=false;
-    socket.setTimeout(35000,()=>socket.destroy());
+    socket.setTimeout(125000,()=>socket.destroy());
     socket.once("connect",()=>{connected=true;socket.write(part+"\n");});
     socket.setEncoding("utf8");
     socket.on("data",chunk=>{result+=chunk;if(result.length>256)socket.destroy();});

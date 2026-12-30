@@ -1,6 +1,6 @@
 {
   "productName": "dootz",
-  "version": "2.0.9",
+  "version": "2.0.11",
   "identifier": "com.codexsun.dootz",
   "build": {
     "frontendDist": "../dist"

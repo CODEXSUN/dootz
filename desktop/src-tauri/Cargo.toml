@@ -1,6 +1,6 @@
 [package]
 name = "dootz-desktop"
-version = "2.0.9"
+version = "2.0.11"
 edition = "2021"
 
 [build-dependencies]

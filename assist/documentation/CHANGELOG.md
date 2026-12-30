@@ -2,13 +2,27 @@
 
 ## Version State
 
-Current version: 2.0.10
+Current version: 2.0.11
 
-Release tag: v-2.0.10
+Release tag: v-2.0.11
 
-Changelog label: v 2.0.10
+Changelog label: v 2.0.11
 
-Reference: #2.0.10
+Reference: #2.0.11
+
+## v-2.0.11
+
+### [v 2.0.11] 2026-12-30 10:05 pm - Use the Windows coditz task
+
+#### Database Changes
+
+- Database update: No.
+
+#### App Codebase Changes
+
+- Bumped all repository packages to 2.0.11.
+- The desktop window uses the fixed Windows Coditz task when it and D:/cx-app/coditz/current.txt exist, waits for health, and leaves the task running when the window closes.
+- Coditz restart commands end and restart that task after both ports are free. The existing child-process mode remains the fallback.
 
 ## v-2.0.10
 
